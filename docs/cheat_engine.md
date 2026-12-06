@@ -63,8 +63,9 @@ The companion only reads switches and values from KaKa's own folder
 - **The mouse is stuck in one window.** Games confine the cursor to their window, and Cheat Engine
   shares the game's Wine session. Pause the game before you switch to Cheat Engine; if the cursor is
   still stuck, switch workspaces with the keyboard.
-- **A blank white window.** Cheat Engine opens an empty white window next to its main window under
-  Wine. Ignore it; it closes with Cheat Engine.
+- **A blank white window.** Under Wine, Cheat Engine's application window (the one behind its
+  taskbar button) shows up as an empty white window. KaKa's companion hides it as soon as you have
+  allowed its script. In direct mode, ignore it or close it: Cheat Engine keeps running.
 - **A blank dialog that blocks Cheat Engine.** Under Wine a question can come up without its text or
   buttons. Usually it is the "Keep the current address list" question (direct mode, above): focus it and press
   **Y**.

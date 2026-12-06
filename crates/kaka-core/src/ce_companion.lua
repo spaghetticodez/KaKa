@@ -7,6 +7,8 @@
 --   3. every 0.5 s writes the table's entries (name, on/off, value) to
 --      KAKA.dir/state.tsv and applies the switches and values KaKa wrote to
 --      KAKA.dir/commands.tsv. Text from those files is never run as code.
+-- It also hides Cheat Engine's own application window, which Wine shows as
+-- an empty white window (the main window is a different one).
 local PROTOCOL = 'KAKA-CE 1'
 local MAX_ERRORS = 20
 local last_seq = 0
@@ -141,7 +143,34 @@ local function write_state()
   os.rename(tmp, file('state.tsv'))
 end
 
+-- Cheat Engine's application window (the one behind its taskbar button)
+-- has no content; under Wine it appears as a blank white window. It is a
+-- top-level window of this process titled like the application, and not
+-- the main form. user32 is called inside Cheat Engine itself.
+local GW_HWNDFIRST, GW_HWNDNEXT, SW_HIDE = 0, 2, 0
+local function hide_blank_window()
+  local show = getAddressSafe('user32.ShowWindow', true)
+  local visible = getAddressSafe('user32.IsWindowVisible', true)
+  if show == nil or visible == nil then
+    return
+  end
+  local main = getMainForm().Handle
+  local me = getCheatEngineProcessID()
+  local title = getApplication().Title
+  local hwnd = getWindow(main, GW_HWNDFIRST)
+  while hwnd ~= nil and hwnd ~= 0 do
+    if hwnd ~= main and getWindowProcessID(hwnd) == me
+        and getWindowCaption(hwnd) == title
+        and executeCodeLocalEx(visible, hwnd) ~= 0 then
+      executeCodeLocalEx(show, hwnd, SW_HIDE)
+    end
+    hwnd = getWindow(hwnd, GW_HWNDNEXT)
+  end
+end
+
 local function tick()
+  -- Cosmetic: a failure here must never stop the companion.
+  pcall(hide_blank_window)
   local ok, message = pcall(function()
     if getOpenedProcessID() == 0 then
       attach()

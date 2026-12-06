@@ -6,6 +6,63 @@
 -- itself off again, like the attach entries of many tables.
 STUB = { loaded = nil, opened = 0, timers = {}, oneshots = {}, save = { FileName = '' } }
 
+-- Windows: 100 is the main form, 200 the application window (shown blank
+-- under Wine), 300 a window of another process. All have the same title.
+STUB.visible = { [100] = true, [200] = true, [300] = true }
+STUB.native_calls = {}
+local SHOW_WINDOW, IS_WINDOW_VISIBLE = 0x7001, 0x7002
+local windows = { 100, 200, 300 }
+local owners = { [100] = 42, [200] = 42, [300] = 7 }
+
+function getCheatEngineProcessID()
+  return 42
+end
+
+function getApplication()
+  return { Title = 'Cheat Engine' }
+end
+
+function getAddressSafe(name, localsymbols)
+  assert(localsymbols == true, 'must look up symbols of Cheat Engine itself')
+  if STUB.no_user32 then
+    return nil
+  end
+  return ({ ['user32.ShowWindow'] = SHOW_WINDOW, ['user32.IsWindowVisible'] = IS_WINDOW_VISIBLE })[name]
+end
+
+function executeCodeLocalEx(address, ...)
+  local args = { ... }
+  STUB.native_calls[#STUB.native_calls + 1] = { address, table.unpack(args) }
+  if address == IS_WINDOW_VISIBLE then
+    return STUB.visible[args[1]] and 1 or 0
+  elseif address == SHOW_WINDOW then
+    STUB.visible[args[1]] = args[2] ~= 0
+    return 1
+  end
+  error('unknown native function')
+end
+
+function getWindow(hwnd, command)
+  if command == 0 then -- GW_HWNDFIRST
+    return windows[1]
+  end
+  assert(command == 2, 'GW_HWNDNEXT')
+  for i, w in ipairs(windows) do
+    if w == hwnd then
+      return windows[i + 1] or 0
+    end
+  end
+  return 0
+end
+
+function getWindowCaption(hwnd)
+  return 'Cheat Engine'
+end
+
+function getWindowProcessID(hwnd)
+  return owners[hwnd]
+end
+
 local function record(fields)
   local active = false
   local r = {
@@ -97,6 +154,7 @@ end
 
 function getMainForm()
   return {
+    Handle = 100,
     findComponentByName = function(name)
       if name == 'SaveDialog1' then
         return STUB.save

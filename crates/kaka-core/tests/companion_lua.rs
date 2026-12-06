@@ -59,6 +59,16 @@ local list = getAddressList()
 assert(list.getMemoryRecordByID(3).OnActivationFailure == STUB.own_failure_handler,
   "the table's own failure handler is put back")
 assert(list.getMemoryRecordByID(1).OnActivationFailure == nil, "no handler left behind")
+assert(STUB.visible[200] == false, "Cheat Engine's blank application window is hidden")
+assert(STUB.visible[100] and STUB.visible[300], "the main form and other processes stay visible")
+-- Wine shows it again: the next tick hides it again.
+STUB.visible[200] = true
+STUB.run(1)
+assert(STUB.visible[200] == false, "hidden again")
+-- Without user32 (another platform): nothing happens, nothing fails.
+STUB.no_user32, STUB.visible[200] = true, true
+STUB.run(1)
+assert(STUB.visible[200] == true)
 "#;
     let script = dir.join("run.lua");
     fs::write(&script, format!("{stub}\n{companion}\n{driver}")).unwrap();

@@ -13,7 +13,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
-use crate::model::{AppConfig, TrainerEntry, config_to_json, library_from_json, library_to_json};
+use crate::model::{AppConfig, TrainerEntry, library_from_json, library_to_json};
 
 pub const APP_ID: &str = "io.github.spaghetticodez.kaka";
 pub const LIBRARY_FILE_NAME: &str = "library.json";
@@ -126,12 +126,12 @@ impl LocalStorage {
         config.unwrap_or_default()
     }
 
-    pub fn write_config(&self, language: &str, steam_path: &str) -> io::Result<()> {
+    pub fn write_config(&self, config: &AppConfig) -> io::Result<()> {
         if !self.config_loaded.load(Ordering::SeqCst) {
             return Ok(());
         }
         let file = self.dir()?.join(CONFIG_FILE_NAME);
-        self.atomic_write(&file, &config_to_json(language, steam_path))
+        self.atomic_write(&file, &config.to_json())
     }
 
     fn atomic_write(&self, file: &Path, content: &str) -> io::Result<()> {
@@ -305,10 +305,24 @@ mod tests {
         let d = dirs();
         let s = storage(&d);
         s.read_config();
-        s.write_config("中文", "/steam").unwrap();
-        let config = storage(&d).read_config();
-        assert_eq!(config.language.as_deref(), Some("中文"));
-        assert_eq!(config.steam_path, "/steam");
+        let saved = AppConfig {
+            language: Some("中文".into()),
+            steam_path: "/steam".into(),
+            cheat_engine_path: "/ce/cheatengine-x86_64.exe".into(),
+        };
+        s.write_config(&saved).unwrap();
+        assert_eq!(storage(&d).read_config(), saved);
+
+        s.write_config(&AppConfig {
+            cheat_engine_path: String::new(),
+            ..saved
+        })
+        .unwrap();
+        let text = fs::read_to_string(d.data.join(CONFIG_FILE_NAME)).unwrap();
+        assert!(
+            !text.contains("cheat_engine_path"),
+            "an unset Cheat Engine keeps the KaKa 1.x format: {text}"
+        );
     }
 
     /// Files written by the Flutter build (KaKa 1.x) load unchanged and re-save byte-identical.
@@ -335,8 +349,7 @@ mod tests {
         assert_eq!(config.language.as_deref(), Some("中文"));
 
         s.write_library(&library).unwrap();
-        s.write_config(config.language.as_deref().unwrap(), &config.steam_path)
-            .unwrap();
+        s.write_config(&config).unwrap();
         for name in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
             assert_eq!(
                 fs::read(d.data.join(name)).unwrap(),

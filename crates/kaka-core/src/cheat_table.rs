@@ -143,6 +143,15 @@ impl CheatTable {
     }
 }
 
+/// Whether `path` names Cheat Engine itself (`cheatengine-x86_64.exe`, `-i386`, ...), the
+/// only program a table can be given to. "Cheat Engine.exe" does not count: it is only a
+/// launcher that exits at once, so KaKa could not track or stop it.
+pub fn is_cheat_engine(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .is_some_and(|n| n.to_ascii_lowercase().starts_with("cheatengine"))
+}
+
 /// Reads and parses a table file (lossy UTF-8; old tables may be ANSI).
 pub fn load(path: &Path) -> Result<CheatTable, TableError> {
     let meta = fs::metadata(path).map_err(|e| TableError::Io(e.to_string()))?;
@@ -280,6 +289,25 @@ mod tests {
         let path =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/cheat_tables/sample.CT");
         load(&path).unwrap()
+    }
+
+    #[test]
+    fn only_cheat_engine_itself_takes_a_table() {
+        for yes in [
+            "/ce/cheatengine-x86_64.exe",
+            "/ce/CheatEngine-i386.EXE",
+            "/ce/cheatengine-x86_64-SSE4-AVX2.exe",
+        ] {
+            assert!(is_cheat_engine(Path::new(yes)), "{yes}");
+        }
+        for no in [
+            "/ce/Cheat Engine.exe",
+            "/t/FLiNG.exe",
+            "/cheatengine/x.exe",
+            "",
+        ] {
+            assert!(!is_cheat_engine(Path::new(no)), "{no}");
+        }
     }
 
     #[test]

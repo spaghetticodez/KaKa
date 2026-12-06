@@ -171,12 +171,24 @@ pub struct AppConfig {
     pub language: Option<String>,
     /// Steam install root chosen in Settings; empty means auto-detect.
     pub steam_path: String,
+    /// Windows Cheat Engine (`cheatengine-x86_64.exe`) for table entries; empty means unknown.
+    pub cheat_engine_path: String,
 }
 
 #[derive(Serialize)]
 struct ConfigJson<'a> {
     language: &'a str,
     custom_steam_path: &'a str,
+    // Not written when empty: older files re-save byte-identically.
+    #[serde(skip_serializing_if = "is_empty")]
+    cheat_engine_path: &'a str,
+}
+
+fn string_field(obj: &serde_json::Map<String, Value>, key: &str) -> String {
+    obj.get(key)
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 impl AppConfig {
@@ -188,22 +200,24 @@ impl AppConfig {
                 .get("language")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            steam_path: obj
-                .get("custom_steam_path")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
+            steam_path: string_field(obj, "custom_steam_path"),
+            cheat_engine_path: string_field(obj, "cheat_engine_path"),
         })
     }
-}
 
-/// `config.json` content, as KaKa 1.x wrote it.
-pub fn config_to_json(language: &str, steam_path: &str) -> String {
-    serde_json::to_string_pretty(&ConfigJson {
-        language,
-        custom_steam_path: steam_path,
-    })
-    .expect("config serializes")
+    /// `config.json` content, as KaKa 1.x wrote it (plus the optional Cheat Engine path).
+    /// A missing language is written as the first option, English.
+    pub fn to_json(&self) -> String {
+        serde_json::to_string_pretty(&ConfigJson {
+            language: self
+                .language
+                .as_deref()
+                .unwrap_or(crate::language::LANGUAGE_OPTIONS[0]),
+            custom_steam_path: &self.steam_path,
+            cheat_engine_path: &self.cheat_engine_path,
+        })
+        .expect("config serializes")
+    }
 }
 
 #[cfg(test)]

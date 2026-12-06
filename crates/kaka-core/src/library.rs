@@ -15,6 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::ce_state::{CeState, Command, read_state, send};
+use crate::cheat_table::is_cheat_engine;
 use crate::game_info::{GameSuggestion, suggestion_for};
 use crate::language::LANGUAGE_OPTIONS;
 use crate::launcher::{EventHandler, LaunchError, LaunchPlan, Launcher};
@@ -28,7 +29,7 @@ pub trait Store: Send + Sync {
     fn read_library(&self) -> Vec<TrainerEntry>;
     fn write_library(&self, entries: &[TrainerEntry]) -> io::Result<()>;
     fn read_config(&self) -> AppConfig;
-    fn write_config(&self, language: &str, steam_path: &str) -> io::Result<()>;
+    fn write_config(&self, config: &AppConfig) -> io::Result<()>;
 }
 
 impl Store for LocalStorage {
@@ -41,8 +42,8 @@ impl Store for LocalStorage {
     fn read_config(&self) -> AppConfig {
         LocalStorage::read_config(self)
     }
-    fn write_config(&self, language: &str, steam_path: &str) -> io::Result<()> {
-        LocalStorage::write_config(self, language, steam_path)
+    fn write_config(&self, config: &AppConfig) -> io::Result<()> {
+        LocalStorage::write_config(self, config)
     }
 }
 
@@ -144,6 +145,8 @@ struct State {
     trainers: Vec<TrainerEntry>,
     loading: bool,
     language: String,
+    /// Cheat Engine for new table entries; empty when unknown.
+    cheat_engine: String,
     /// Running trainers this session did not start (found by a scan).
     orphans: HashSet<String>,
     /// Entries between the running check and the end of their launch.
@@ -181,6 +184,7 @@ impl Library {
                 trainers: Vec::new(),
                 loading: true,
                 language: LANGUAGE_OPTIONS[0].to_owned(),
+                cheat_engine: String::new(),
                 orphans: HashSet::new(),
                 launching: HashSet::new(),
             }),
@@ -229,6 +233,12 @@ impl Library {
         self.backend.steam_path()
     }
 
+    /// Cheat Engine for table entries (Settings, or the first table entry saved with one);
+    /// empty when unknown. The file may have been moved since.
+    pub fn cheat_engine_path(&self) -> String {
+        self.state().cheat_engine.clone()
+    }
+
     /// Folder with the per-launch trainer logs.
     pub fn log_dir(&self) -> PathBuf {
         self.backend.log_dir()
@@ -268,6 +278,7 @@ impl Library {
             {
                 state.language = language;
             }
+            state.cheat_engine = config.cheat_engine_path;
             state.trainers = trainers;
             state.loading = false;
         }
@@ -288,6 +299,7 @@ impl Library {
     }
 
     pub fn add(&self, entry: TrainerEntry) -> io::Result<()> {
+        self.remember_cheat_engine(&entry);
         self.edit(|list| {
             list.insert(0, entry);
             true
@@ -295,6 +307,7 @@ impl Library {
     }
 
     pub fn update(&self, entry: TrainerEntry) -> io::Result<()> {
+        self.remember_cheat_engine(&entry);
         self.edit(|list| match list.iter_mut().find(|e| e.id == entry.id) {
             Some(slot) => {
                 *slot = entry;
@@ -302,6 +315,25 @@ impl Library {
             }
             None => false,
         })
+    }
+
+    /// A table entry's Cheat Engine becomes the known one when none is known yet or the
+    /// known file is gone; a path chosen in Settings that still exists is kept.
+    fn remember_cheat_engine(&self, entry: &TrainerEntry) {
+        if entry.table_path.is_empty() || !is_cheat_engine(Path::new(&entry.trainer_path)) {
+            return;
+        }
+        {
+            let mut state = self.state();
+            let known = &state.cheat_engine;
+            if *known == entry.trainer_path || (!known.is_empty() && Path::new(known).is_file()) {
+                return;
+            }
+            state.cheat_engine = entry.trainer_path.clone();
+        }
+        if let Err(e) = self.save_config() {
+            eprintln!("Could not save the settings: {e}");
+        }
     }
 
     pub fn remove(&self, id: &str) -> io::Result<()> {
@@ -326,6 +358,13 @@ impl Library {
 
     pub fn set_steam_path(&self, path: &str) -> io::Result<()> {
         self.backend.set_steam_path(path);
+        self.notifier.notify();
+        self.save_config()
+    }
+
+    /// Empty forgets it. The UI checks that `path` is Cheat Engine ([`is_cheat_engine`]).
+    pub fn set_cheat_engine_path(&self, path: &str) -> io::Result<()> {
+        self.state().cheat_engine = path.to_owned();
         self.notifier.notify();
         self.save_config()
     }
@@ -462,9 +501,15 @@ impl Library {
     }
 
     fn save_config(&self) -> io::Result<()> {
-        let language = self.language();
-        self.store
-            .write_config(&language, &self.backend.steam_path())
+        let (language, cheat_engine_path) = {
+            let state = self.state();
+            (state.language.clone(), state.cheat_engine.clone())
+        };
+        self.store.write_config(&AppConfig {
+            language: Some(language),
+            steam_path: self.backend.steam_path(),
+            cheat_engine_path,
+        })
     }
 }
 
@@ -502,11 +547,8 @@ mod tests {
         fn read_config(&self) -> AppConfig {
             lock(&self.config).clone()
         }
-        fn write_config(&self, language: &str, steam_path: &str) -> io::Result<()> {
-            *lock(&self.config) = AppConfig {
-                language: Some(language.to_owned()),
-                steam_path: steam_path.to_owned(),
-            };
+        fn write_config(&self, config: &AppConfig) -> io::Result<()> {
+            *lock(&self.config) = config.clone();
             self.config_writes.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }
@@ -661,6 +703,7 @@ mod tests {
         *lock(&store.config) = AppConfig {
             language: Some("German".into()),
             steam_path: "/steam".into(),
+            ..AppConfig::default()
         };
         let backend = Arc::new(FakeBackend::default());
         *lock(&backend.prefix) = "/compat/1245620".into();
@@ -706,7 +749,7 @@ mod tests {
         let store = Arc::new(MemoryStore::default());
         *lock(&store.config) = AppConfig {
             language: Some("Klingon".into()),
-            steam_path: String::new(),
+            ..AppConfig::default()
         };
         let library = Library::new(
             store,
@@ -992,6 +1035,84 @@ mod tests {
 
         f.library.set_language("Klingon").unwrap();
         assert_eq!(f.library.language(), "中文");
+    }
+
+    #[test]
+    fn the_cheat_engine_is_loaded_set_and_forgotten() {
+        let store = Arc::new(MemoryStore::default());
+        lock(&store.config).cheat_engine_path = "/ce/cheatengine-x86_64.exe".into();
+        let library = Library::new(
+            store.clone(),
+            Arc::new(FakeBackend::default()),
+            Arc::new(CountingScan::default()),
+        );
+        library.load();
+        assert_eq!(library.cheat_engine_path(), "/ce/cheatengine-x86_64.exe");
+        library
+            .set_cheat_engine_path("/new/cheatengine-i386.exe")
+            .unwrap();
+        assert_eq!(
+            lock(&store.config).cheat_engine_path,
+            "/new/cheatengine-i386.exe"
+        );
+        library.set_cheat_engine_path("").unwrap();
+        assert_eq!(library.cheat_engine_path(), "");
+        assert_eq!(lock(&store.config).cheat_engine_path, "");
+    }
+
+    #[test]
+    fn the_first_table_entry_remembers_its_cheat_engine() {
+        let tmp = tempfile::tempdir().unwrap();
+        let ce = tmp.path().join("cheatengine-x86_64.exe");
+        fs::write(&ce, "MZ").unwrap();
+        let ce = ce.to_str().unwrap();
+        let f = fixture();
+        let entry = |id: &str, exe: &str, table: &str| {
+            let mut e = TrainerEntry::new(id, id, exe);
+            e.table_path = table.into();
+            e
+        };
+
+        f.library.add(entry("plain", ce, "")).unwrap();
+        f.library
+            .add(entry("other", "/t/FLiNG.exe", "/t/x.CT"))
+            .unwrap();
+        assert_eq!(
+            f.library.cheat_engine_path(),
+            "",
+            "no table, or not Cheat Engine"
+        );
+
+        f.library.add(entry("first", ce, "/t/x.CT")).unwrap();
+        assert_eq!(f.library.cheat_engine_path(), ce);
+        assert_eq!(lock(&f.store.config).cheat_engine_path, ce);
+
+        f.library
+            .update(entry(
+                "first",
+                "/elsewhere/cheatengine-x86_64.exe",
+                "/t/x.CT",
+            ))
+            .unwrap();
+        assert_eq!(
+            f.library.cheat_engine_path(),
+            ce,
+            "a known Cheat Engine that still exists is kept"
+        );
+
+        fs::remove_file(ce).unwrap();
+        f.library
+            .update(entry(
+                "first",
+                "/elsewhere/cheatengine-x86_64.exe",
+                "/t/x.CT",
+            ))
+            .unwrap();
+        assert_eq!(
+            f.library.cheat_engine_path(),
+            "/elsewhere/cheatengine-x86_64.exe",
+            "a moved Cheat Engine is replaced by the next one saved"
+        );
     }
 
     #[test]

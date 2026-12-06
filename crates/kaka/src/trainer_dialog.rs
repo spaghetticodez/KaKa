@@ -6,7 +6,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::gio;
-use kaka_core::cheat_table::{self, CheatTable, TableError};
+use kaka_core::cheat_table::{self, CheatTable, TableError, is_cheat_engine};
 use kaka_core::game_info::GameSuggestion;
 use kaka_core::model::TrainerEntry;
 
@@ -114,14 +114,8 @@ pub fn validate(
             _ => return Err((Field::AppId, tr!("invalidAppId"))),
         }
     };
-    // Tables only make sense for Cheat Engine itself (cheatengine-x86_64.exe,
-    // -i386, ...). "Cheat Engine.exe" is refused too: it is only a launcher
-    // that exits at once, so KaKa could not track or stop it.
-    let is_cheat_engine = Path::new(trainer_path)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.to_ascii_lowercase().starts_with("cheatengine"));
-    if !table.is_empty() && !is_cheat_engine {
+    // Tables only make sense for Cheat Engine itself (see `is_cheat_engine`).
+    if !table.is_empty() && !is_cheat_engine(Path::new(trainer_path)) {
         return Err((Field::Trainer, tr!("tableNeedsCheatEngine")));
     }
     let mut entry = TrainerEntry::new(
@@ -137,9 +131,13 @@ pub fn validate(
     Ok(entry)
 }
 
-/// Cheat Engine of the most recently used entry with a table, if that file
-/// still exists (the library lists the most recently launched first).
-pub fn cheat_engine_hint(entries: &[TrainerEntry]) -> Option<String> {
+/// Cheat Engine for a new table: the known one (Settings, or remembered from the first
+/// table entry), else the one of the most recently used entry with a table (the library
+/// lists the most recently launched first). Only files that still exist.
+pub fn cheat_engine_hint(known: &str, entries: &[TrainerEntry]) -> Option<String> {
+    if !known.is_empty() && Path::new(known).is_file() {
+        return Some(known.to_owned());
+    }
     entries
         .iter()
         .find(|e| !e.table_path.is_empty() && Path::new(&e.trainer_path).is_file())
@@ -171,7 +169,7 @@ pub fn table_summary(table: &Result<CheatTable, TableError>) -> (String, bool) {
 }
 
 pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(TrainerEntry) + 'static) {
-    let ce_hint = cheat_engine_hint(&ui.library.trainers());
+    let ce_hint = cheat_engine_hint(&ui.library.cheat_engine_path(), &ui.library.trainers());
     let paths = Rc::new(RefCell::new(Paths {
         trainer: initial
             .as_ref()
@@ -452,7 +450,9 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
             pick_file(&window, &tr!("cheatTable"), filter, move |path| {
                 {
                     let mut p = paths.borrow_mut();
-                    if p.trainer.is_empty()
+                    // A table needs Cheat Engine: a non-CE trainer would be refused on
+                    // Save anyway, so the known Cheat Engine replaces it.
+                    if !is_cheat_engine(Path::new(&p.trainer))
                         && let Some(ce) = &ce_hint
                     {
                         p.trainer = ce.clone();
@@ -584,7 +584,7 @@ fn choose_game(ui: &Rc<Ui>, games: Vec<GameSuggestion>, apply: impl Fn(&GameSugg
 }
 
 /// Native file chooser (portal when available); `done` gets a local path.
-fn pick_file(
+pub fn pick_file(
     window: &adw::ApplicationWindow,
     title: &str,
     filter: gtk::FileFilter,
@@ -656,11 +656,29 @@ mod tests {
         let mut table = TrainerEntry::new("c", "C", ce);
         table.table_path = "/t/c.CT".into();
         assert_eq!(
-            cheat_engine_hint(&[plain.clone(), gone.clone(), table]),
+            cheat_engine_hint("", &[plain.clone(), gone.clone(), table.clone()]),
             Some(ce.to_owned()),
             "plain trainers and missing files are skipped"
         );
-        assert_eq!(cheat_engine_hint(&[plain, gone]), None);
+        assert_eq!(cheat_engine_hint("", &[plain.clone(), gone.clone()]), None);
+
+        let known = dir.join("cheatengine-i386.exe");
+        std::fs::write(&known, "MZ").unwrap();
+        let known = known.to_str().unwrap();
+        assert_eq!(
+            cheat_engine_hint(known, std::slice::from_ref(&table)),
+            Some(known.to_owned()),
+            "the known Cheat Engine comes first"
+        );
+        assert_eq!(
+            cheat_engine_hint("/moved/cheatengine-x86_64.exe", &[table]),
+            Some(ce.to_owned()),
+            "a known Cheat Engine that is gone falls back to the library"
+        );
+        assert_eq!(
+            cheat_engine_hint(known, &[plain, gone]),
+            Some(known.to_owned())
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

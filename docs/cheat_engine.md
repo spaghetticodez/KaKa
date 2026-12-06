@@ -29,8 +29,9 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
 
 2. In KaKa, click **+**, pick the table under **Cheat Engine table**, and choose `cheatengine-x86_64.exe`
    from the Cheat Engine folder as the trainer (not `Cheat Engine.exe`, which only starts the other one
-   and exits). After your first table, KaKa fills Cheat Engine in for you. KaKa shows how many values and
-   scripts the table has before you save it.
+   and exits). KaKa remembers that Cheat Engine: from then on, picking a table fills it in as the
+   trainer. To set it in advance or change it, use **Settings → Cheat Engine**. KaKa shows how many
+   values and scripts the table has before you save it.
 3. Start the game, then click **Launch**. Cheat Engine first asks **"Execute this lua script?"** and
    shows KaKa's companion script (it starts with `KAKA = {`). Answer **Yes** and leave "Future
    reference" at *Only when signed, else ask*. The companion then attaches Cheat Engine to the game,

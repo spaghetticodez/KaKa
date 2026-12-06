@@ -1,14 +1,16 @@
-//! Settings (`AdwPreferencesDialog`): language, Steam path, logs, About.
+//! Settings (`AdwPreferencesDialog`): language, Steam path, Cheat Engine, logs, About.
 
 use std::fs;
+use std::path::Path;
 use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::glib;
+use kaka_core::cheat_table::is_cheat_engine;
 use kaka_core::language::LANGUAGE_OPTIONS;
 
 use crate::dialogs::open_path;
-use crate::trainer_dialog::pick_folder;
+use crate::trainer_dialog::{pick_file, pick_folder};
 use crate::ui::Ui;
 use crate::{APP_ID, SOURCE_URL, UPSTREAM_URL, VERSION, tr};
 
@@ -114,6 +116,59 @@ pub fn open(ui: &Rc<Ui>) {
         });
     }
     group.add(&steam);
+
+    // Cheat Engine for table entries: empty = not known yet (the first table entry saved
+    // with Cheat Engine sets it).
+    let cheat_engine = row(&tr!("cheatEnginePath"), "");
+    let ce_reset = suffix_button(&tr!("reset"));
+    ce_reset.add_css_class("flat");
+    let ce_set = suffix_button(&tr!("set"));
+    cheat_engine.add_suffix(&ce_reset);
+    cheat_engine.add_suffix(&ce_set);
+    let sync_ce = {
+        let (ui, row, reset) = (ui.clone(), cheat_engine.clone(), ce_reset.clone());
+        Rc::new(move || {
+            let path = ui.library.cheat_engine_path();
+            row.set_subtitle(&if path.is_empty() {
+                tr!("cheatEngineUnset")
+            } else {
+                path.clone()
+            });
+            reset.set_visible(!path.is_empty());
+        })
+    };
+    sync_ce();
+    {
+        let (ui, dialog, sync) = (ui.clone(), dialog.clone(), sync_ce.clone());
+        ce_set.connect_clicked(move |_| {
+            let filter = gtk::FileFilter::new();
+            filter.set_name(Some(&tr!("cheatEnginePath")));
+            filter.add_suffix("exe"); // case-insensitive
+            let (ui2, dialog, sync) = (ui.clone(), dialog.clone(), sync.clone());
+            pick_file(&ui.window, &tr!("cheatEnginePath"), filter, move |path| {
+                let text = if !is_cheat_engine(Path::new(&path)) {
+                    tr!("cheatEngineWrongFile")
+                } else {
+                    match ui2.library.set_cheat_engine_path(&path) {
+                        Ok(()) => tr!("cheatEngineSet"),
+                        Err(e) => e.to_string(),
+                    }
+                };
+                sync();
+                dialog.add_toast(adw::Toast::builder().title(text).use_markup(false).build());
+            });
+        });
+    }
+    {
+        let (ui, sync) = (ui.clone(), sync_ce.clone());
+        ce_reset.connect_clicked(move |_| {
+            if let Err(e) = ui.library.set_cheat_engine_path("") {
+                eprintln!("Could not save the settings: {e}");
+            }
+            sync();
+        });
+    }
+    group.add(&cheat_engine);
 
     // Trainer logs.
     let log_dir = ui.library.log_dir();

@@ -101,3 +101,5 @@ tableNeedsCheatEngine = A table only works with Cheat Engine: pick cheatengine-x
 tableStats = { $addresses } values · { $scripts } scripts · { $groups } groups
 tableHasScripts = This table contains { $count } script(s). Cheat Engine runs them with your user rights; Wine is not a sandbox.
 tableParseFailed = Could not read the table: { $error }
+tableCompanion = KaKa cheat panel
+tableCompanionHelp = Attaches Cheat Engine to the game and lets you switch the table's cheats in KaKa. Cheat Engine asks on each launch whether to run KaKa's companion script.

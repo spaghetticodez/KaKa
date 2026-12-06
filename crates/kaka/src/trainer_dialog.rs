@@ -212,12 +212,21 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
         .margin_top(6)
         .build();
     table_group.add(&summary);
+    let companion = adw::SwitchRow::builder()
+        .title(tr!("tableCompanion"))
+        .subtitle(tr!("tableCompanionHelp"))
+        .active(initial.as_ref().is_none_or(|e| !e.table_direct))
+        .visible(false)
+        .build();
+    table_group.add(&companion);
     // Parses off the UI thread; a result for a table that is no longer picked is dropped.
     let show_summary: Rc<dyn Fn()> = {
         let (ui, summary, paths) = (ui.clone(), summary.clone(), paths.clone());
+        let companion = companion.clone();
         Rc::new(move || {
             let table = paths.borrow().table.clone();
             summary.set_visible(!table.is_empty());
+            companion.set_visible(!table.is_empty());
             if table.is_empty() {
                 return;
             }
@@ -511,7 +520,8 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
                 &p.table,
                 &app_id_row.text(),
             ) {
-                Ok(entry) => {
+                Ok(mut entry) => {
+                    entry.table_direct = !entry.table_path.is_empty() && !companion.is_active();
                     on_save(entry);
                     dialog2.close();
                 }

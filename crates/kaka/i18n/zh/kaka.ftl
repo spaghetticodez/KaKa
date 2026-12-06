@@ -101,3 +101,5 @@ tableNeedsCheatEngine = 表只能配合 Cheat Engine 使用：请从 Cheat Engin
 tableStats = { $addresses } 个数值 · { $scripts } 个脚本 · { $groups } 个分组
 tableHasScripts = 此表包含 { $count } 个脚本。Cheat Engine 会以你的用户权限运行它们；Wine 不是沙盒。
 tableParseFailed = 无法读取该表：{ $error }
+tableCompanion = KaKa 作弊面板
+tableCompanionHelp = 让 Cheat Engine 自动附加到游戏，并可在 KaKa 中开关表中的作弊项。每次启动时 Cheat Engine 会询问是否运行 KaKa 的伴随脚本。

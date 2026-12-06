@@ -25,6 +25,9 @@ pub struct TrainerEntry {
     /// Optional Cheat Engine table (`.CT`), passed to the trainer as its only
     /// argument (as a Wine `Z:` path). Empty for plain trainers.
     pub table_path: String,
+    /// Pass the table to Cheat Engine directly instead of through KaKa's
+    /// companion (no auto-attach, no cheat panel).
+    pub table_direct: bool,
 }
 
 /// Field order and names of `library.json` entries (KaKa 1.x compatible).
@@ -39,10 +42,16 @@ struct EntryJson<'a> {
     // Not written when empty: KaKa 1.x / 2.0 files re-save byte-identically.
     #[serde(skip_serializing_if = "is_empty")]
     table_path: &'a str,
+    #[serde(skip_serializing_if = "is_false")]
+    table_direct: bool,
 }
 
 fn is_empty(s: &&str) -> bool {
     s.is_empty()
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl TrainerEntry {
@@ -59,6 +68,7 @@ impl TrainerEntry {
             steam_app_id: None,
             last_prefix: String::new(),
             table_path: String::new(),
+            table_direct: false,
         }
     }
 
@@ -113,6 +123,10 @@ impl TrainerEntry {
                 .filter(|&n| n > 0),
             last_prefix: string("last_prefix"),
             table_path: string("table_path"),
+            table_direct: obj
+                .get("table_direct")
+                .and_then(Value::as_bool)
+                .unwrap_or(false),
         })
     }
 
@@ -129,6 +143,7 @@ impl TrainerEntry {
             steam_app_id: self.steam_app_id,
             last_prefix: &self.last_prefix,
             table_path: &self.table_path,
+            table_direct: self.table_direct,
         }
     }
 }
@@ -206,10 +221,28 @@ mod tests {
             steam_app_id: Some(1245620),
             last_prefix: "/c/1245620".into(),
             table_path: "/t/table.CT".into(),
+            table_direct: true,
         };
         let text = serde_json::to_string(&entry.to_json()).unwrap();
         let restored = TrainerEntry::from_json(&serde_json::from_str(&text).unwrap()).unwrap();
         assert_eq!(restored, entry);
+    }
+
+    #[test]
+    fn table_direct_is_saved_only_when_set() {
+        let mut entry = TrainerEntry::new("a", "A", "/t/cheatengine-x86_64.exe");
+        entry.table_path = "/t/x.CT".into();
+        assert!(
+            !entry
+                .to_json()
+                .as_object()
+                .unwrap()
+                .contains_key("table_direct")
+        );
+        entry.table_direct = true;
+        let json = entry.to_json();
+        assert_eq!(json["table_direct"], true);
+        assert_eq!(TrainerEntry::from_json(&json).unwrap(), entry);
     }
 
     #[test]

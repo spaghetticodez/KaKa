@@ -1,0 +1,90 @@
+name: Bug report
+description: Something in KaKa does not work as expected.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Before you start:
+        - Check the [Troubleshooting](https://github.com/spaghetticodez/KaKa#troubleshooting) section and the [Cheat Engine guide](https://github.com/spaghetticodez/KaKa/blob/master/docs/cheat_engine.md).
+        - KaKa only starts trainers. If one trainer or table misbehaves inside the game (a cheat does not work, values are wrong), please ask the trainer's or table's author first.
+        - Single-player games only. Reports about games with anti-cheat are closed.
+        - **Privacy:** logs contain your user name and folder paths. Replace them (e.g. `/home/you`) before posting. Never attach trainers or tables, only their names and versions.
+  - type: input
+    id: version
+    attributes:
+      label: KaKa version
+      description: Settings → About, or the release you installed.
+      placeholder: "2.1.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install KaKa?
+      options:
+        - Release tarball (install.sh)
+        - Arch package (PKGBUILD)
+        - Built from source
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distribution and desktop
+      description: Distribution and version, desktop or compositor, Wayland or X11.
+      placeholder: "Arch Linux, Hyprland, Wayland"
+    validations:
+      required: true
+  - type: input
+    id: proton
+    attributes:
+      label: Proton build
+      description: The game's Proton (Steam → game → Properties → Compatibility), and whether you use the Steam Linux Runtime.
+      placeholder: "Proton Experimental / GE-Proton10-25"
+  - type: input
+    id: game
+    attributes:
+      label: Game and Steam AppID
+      placeholder: "Deep Rock Galactic: Survivor (2321470)"
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What were you starting?
+      options:
+        - A trainer (.exe)
+        - A Cheat Engine table with the KaKa cheat panel
+        - A Cheat Engine table in direct mode (panel switched off)
+        - Nothing, KaKa itself
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: What happened?
+      description: Steps to reproduce, what you expected, and what happened instead.
+      placeholder: |
+        1. Start the game
+        2. Click Launch on ...
+        3. ...
+        Expected: ...
+        Instead: ...
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Launch log
+      description: |
+        The log of that launch from `~/.local/state/kaka/logs/` (the error dialog has a button to open it). Replace your user name in paths first.
+      render: text
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: I removed my user name and other personal data from logs and screenshots.
+          required: true
+        - label: The game is single-player and has no anti-cheat.
+          required: true

@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security problem
+    url: https://github.com/spaghetticodez/KaKa/security/advisories/new
+    about: Report a security issue privately, not as a public issue.
+  - name: Problem with one trainer or Cheat Engine table
+    url: https://github.com/spaghetticodez/KaKa/blob/master/docs/cheat_engine.md
+    about: Cheats that do not work in the game are usually a matter for the trainer's or table's author. The guide covers the common Cheat Engine questions.

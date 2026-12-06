@@ -1,0 +1,25 @@
+name: Feature request
+description: An idea to make KaKa better.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        KaKa stays **Linux-only and local**: no online catalogue, no downloads of trainers or tables, no telemetry or update checks. Ideas that need any of these will be declined, but feel free to explain the problem you are trying to solve; there may be another way.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem would it solve?
+      placeholder: "When I ..., I have to ..."
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like KaKa to do?
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What do you do today instead?

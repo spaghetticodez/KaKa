@@ -105,7 +105,9 @@ are imported once. LaLa online-catalogue entries are skipped. The LaLa files are
   after showing the exact paths, and refuses while anything still runs in that prefix.
   Do not delete Proton's `pfx.lock` for this; it is a lock, not a stale marker.
 - Anything else: open the log from the error dialog, or the log folder from Settings
-  (`~/.local/state/kaka/logs/`).
+  (`~/.local/state/kaka/logs/`). Still stuck? [Open an issue](https://github.com/spaghetticodez/KaKa/issues/new/choose)
+  (Settings → About → Report an Issue) and attach that log, with your user name removed from the paths.
+  Security problems: see [SECURITY.md](SECURITY.md).
 
 ## Safety
 

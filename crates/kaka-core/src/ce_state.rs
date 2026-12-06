@@ -2,11 +2,12 @@
 //! `state.tsv`, rewritten by the companion every 0.5 s, and `commands.tsv`,
 //! appended by KaKa. Tab-separated; values never contain tabs or newlines.
 
+use std::collections::HashMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::Path;
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 pub const PROTOCOL: &str = "KAKA-CE 1";
 
@@ -15,6 +16,8 @@ const VT_AUTO_ASSEMBLER: u32 = 11;
 const VT_GROUPED: u32 = 14;
 /// The companion writes twice a second; older state means it stopped.
 const STALE_AFTER: Duration = Duration::from_secs(3);
+/// How long a command may wait for its ack (a restarted Cheat Engine never acks).
+pub const PENDING_FOR: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RecordKind {
@@ -48,6 +51,57 @@ pub struct CeState {
     pub records: Vec<CeRecord>,
     /// `(sequence, message)` of failed commands, newest last.
     pub errors: Vec<(u64, String)>,
+}
+
+/// What a panel row depends on: when it changes, the rows are rebuilt.
+pub type Shape = Vec<(u32, Option<u32>, RecordKind, String, usize)>;
+
+impl CeState {
+    /// Records directly under `parent` (`None`: top level), in table order.
+    pub fn children(&self, parent: Option<u32>) -> impl Iterator<Item = &CeRecord> {
+        self.records.iter().filter(move |r| r.parent == parent)
+    }
+
+    /// The table's structure without its live values and switch states.
+    pub fn shape(&self) -> Shape {
+        self.records
+            .iter()
+            .map(|r| {
+                (
+                    r.id,
+                    r.parent,
+                    r.kind,
+                    r.description.clone(),
+                    r.options.len(),
+                )
+            })
+            .collect()
+    }
+}
+
+/// Commands the companion has not processed yet, per record. A panel keeps
+/// showing what the user chose until the companion acknowledges it, instead
+/// of flipping back to the state from before the click.
+#[derive(Debug, Default)]
+pub struct Pending(HashMap<u32, (u64, Instant)>);
+
+impl Pending {
+    pub fn sent(&mut self, id: u32, seq: u64, now: Instant) {
+        let slot = self.0.entry(id).or_insert((seq, now));
+        if seq >= slot.0 {
+            *slot = (seq, now);
+        }
+    }
+
+    /// Forgets commands up to `ack` and those older than [`PENDING_FOR`].
+    pub fn settle(&mut self, ack: u64, now: Instant) {
+        self.0
+            .retain(|_, (seq, at)| *seq > ack && now.duration_since(*at) <= PENDING_FOR);
+    }
+
+    pub fn waits(&self, id: u32) -> bool {
+        self.0.contains_key(&id)
+    }
 }
 
 /// `None` unless the text is a complete state file (header ... `END`).
@@ -173,6 +227,38 @@ rec\t0\t-1\t14\t0\t1\t\tPlayer\nrec\t1\t0\t11\t1\t0\t<script>\tInfinite ammo\n\
 rec\t2\t0\t2\t0\t0\t100\tGold\nopt\t2\t0\tNone\nopt\t2\t9999\tRich\n\
 rec\t3\t-1\t0\t0\t1\t\tStats\n\
 err\t2\tno entry 99\nEND\n";
+
+    #[test]
+    fn children_follow_parent_ids_and_shape_ignores_values() {
+        let s = parse_state(SAMPLE).unwrap();
+        let ids = |p| s.children(p).map(|r| r.id).collect::<Vec<_>>();
+        assert_eq!(ids(None), [0, 3]);
+        assert_eq!(ids(Some(0)), [1, 2]);
+        let changed = parse_state(&SAMPLE.replace("\t100\tGold", "\t5\tGold")).unwrap();
+        assert_eq!(s.shape(), changed.shape());
+        let renamed = parse_state(&SAMPLE.replace("\tGold\n", "\tGems\n")).unwrap();
+        assert_ne!(s.shape(), renamed.shape(), "a new name needs a new row");
+    }
+
+    #[test]
+    fn pending_commands_wait_for_the_ack_or_expire() {
+        let t0 = Instant::now();
+        let mut p = Pending::default();
+        p.sent(1, 4, t0);
+        p.sent(2, 5, t0);
+        p.settle(4, t0);
+        assert!(!p.waits(1), "acknowledged");
+        assert!(p.waits(2));
+        p.sent(2, 6, t0);
+        p.settle(5, t0);
+        assert!(
+            p.waits(2),
+            "the newer command for the same entry still waits"
+        );
+        // Cheat Engine restarted: its sequence starts again, the old command never acks.
+        p.settle(0, t0 + PENDING_FOR + Duration::from_millis(1));
+        assert!(!p.waits(2), "expired");
+    }
 
     #[test]
     fn parses_a_complete_state() {

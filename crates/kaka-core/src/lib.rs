@@ -6,6 +6,7 @@
 //! lists, never through a shell.
 
 pub mod ce_companion;
+pub mod ce_state;
 pub mod cheat_table;
 pub mod game_info;
 pub mod language;

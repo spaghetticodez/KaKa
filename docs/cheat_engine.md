@@ -31,11 +31,22 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    from the Cheat Engine folder as the trainer (not `Cheat Engine.exe`, which only starts the other one
    and exits). After your first table, KaKa fills Cheat Engine in for you. KaKa shows how many values and
    scripts the table has before you save it.
-3. Start the game, then click **Launch**. Cheat Engine opens with the table. Many tables have an
-   "attach" entry: switch that on first. Otherwise click the computer icon in Cheat Engine and pick
-   the game's process. Cheat Engine asks **"Keep the current address list/code list?"**: answer
-   **Yes**. "No" empties the table (close Cheat Engine and launch again to get it back).
+3. Start the game, then click **Launch**. Cheat Engine first asks **"Execute this lua script?"** and
+   shows KaKa's companion script (it starts with `KAKA = {`). Answer **Yes** and leave "Future
+   reference" at *Only when signed, else ask*. The companion then attaches Cheat Engine to the game,
+   loads your table and keeps KaKa informed about the table's entries. If your table has its own Lua
+   script, Cheat Engine asks about that one as well. Ctrl+S in Cheat Engine saves your table, not
+   the companion.
 4. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
+
+**Direct mode.** Switch off **KaKa cheat panel** in the entry to give Cheat Engine only your table,
+without the companion. Then attach yourself: switch on the table's own "attach" entry if it has one,
+or click the computer icon in Cheat Engine and pick the game's process. Cheat Engine asks **"Keep
+the current address list/code list?"**: answer **Yes**. "No" empties the table (close Cheat Engine
+and launch again to get it back).
+
+The companion only reads switches and values from KaKa's own folder
+(`~/.local/state/kaka/ce/<entry>`, readable only by you) and never runs text from it as code.
 
 ## Troubleshooting
 
@@ -45,7 +56,7 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
 - **A blank white window.** Cheat Engine opens an empty white window next to its main window under
   Wine. Ignore it; it closes with Cheat Engine.
 - **A blank dialog that blocks Cheat Engine.** Under Wine a question can come up without its text or
-  buttons. Usually it is the "Keep the current address list" question above: focus it and press
+  buttons. Usually it is the "Keep the current address list" question (direct mode, above): focus it and press
   **Y**.
 - **CEShare.** On its first start Cheat Engine asks whether to use CEShare table lookups. That
   service is online; answer **No** if you only use your own tables.

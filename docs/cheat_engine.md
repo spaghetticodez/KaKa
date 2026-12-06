@@ -37,10 +37,20 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    loads your table and keeps KaKa informed about the table's entries. If your table has its own Lua
    script, Cheat Engine asks about that one as well. Ctrl+S in Cheat Engine saves your table, not
    the companion.
-4. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
+4. KaKa opens **Cheats**, a panel with your table's entries (later: **⋮ → Cheats** on the card):
+   - groups are expandable rows; a script with entries under it gets its own switch,
+   - scripts are switches,
+   - values show the current value, a field with ✓ (or Enter) to set a new value, and a switch to
+     freeze the value,
+   - values with a list of choices become a dropdown.
+
+   The header says which process Cheat Engine is attached to. If a switch fails (for example after
+   a game update), KaKa shows Cheat Engine's reason and the switch goes back off. Some entries are
+   actions that switch themselves off again right after they ran; that is not an error.
+5. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
 
 **Direct mode.** Switch off **KaKa cheat panel** in the entry to give Cheat Engine only your table,
-without the companion. Then attach yourself: switch on the table's own "attach" entry if it has one,
+without the companion and without the panel. Then attach yourself: switch on the table's own "attach" entry if it has one,
 or click the computer icon in Cheat Engine and pick the game's process. Cheat Engine asks **"Keep
 the current address list/code list?"**: answer **Yes**. "No" empties the table (close Cheat Engine
 and launch again to get it back).

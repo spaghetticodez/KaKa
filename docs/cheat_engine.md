@@ -10,14 +10,22 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    memory without changing any system security setting. The native Linux build of Cheat Engine is not
    supported: it needs `kernel.yama.ptrace_scope=0` or root to read game memory. If the site only offers
    the newest version for Linux and Mac, the Windows build is on Cheat Engine's Patreon or follows later.
-   The installer offers extra software: decline it. Install it with Proton into any spare prefix, for example:
+   The installer offers extra software: decline it. Some download buttons hand out a third-party
+   "download manager" instead of the real installer: the real one is about 35 MB and signed by
+   "Cheat Engine EZ". Installing with networking switched off keeps any bundled offers from
+   downloading. Install it with Proton into any spare prefix, for example:
 
    ```sh
    mkdir -p ~/.local/share/kaka-ce
-   STEAM_COMPAT_DATA_PATH=~/.local/share/kaka-ce \
-   STEAM_COMPAT_CLIENT_INSTALL_PATH=~/.local/share/Steam \
-   ~/.local/share/Steam/steamapps/common/"Proton - Experimental"/proton run ~/Downloads/CheatEngine*.exe
+   unshare --user --map-current-user --net -- env \
+     STEAM_COMPAT_DATA_PATH=~/.local/share/kaka-ce \
+     STEAM_COMPAT_CLIENT_INSTALL_PATH=~/.local/share/Steam \
+     ~/.local/share/Steam/steamapps/common/"Proton - Experimental"/proton run ~/Downloads/CheatEngine*.exe \
+     /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
    ```
+
+   Cheat Engine is then in
+   `~/.local/share/kaka-ce/pfx/drive_c/Program Files/Cheat Engine/cheatengine-x86_64.exe`.
 
 2. In KaKa, click **+**, pick the table under **Cheat Engine table**, and choose `cheatengine-x86_64.exe`
    from the Cheat Engine folder as the trainer (not `Cheat Engine.exe`, which only starts the other one

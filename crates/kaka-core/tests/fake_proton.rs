@@ -347,12 +347,13 @@ fn missing_trainer_file_fails_clearly_a_bound_game_that_is_not_running_is_never_
 }
 
 #[test]
-fn passes_the_cheat_table_as_a_wine_path_argument() {
+fn passes_the_cheat_table_directly_in_direct_mode() {
     let f = fixture();
     let table = f.trainers.join("My Table.CT");
     fs::write(&table, "<CheatTable/>").unwrap();
     let mut e = f.entry("Trainer.exe", Some(FAKE_APP_ID));
     e.table_path = table.to_string_lossy().into_owned();
+    e.table_direct = true;
     f.launcher.launch(&e, &scan_processes()).unwrap();
 
     let record = fs::read_to_string(f.proton_dir.join("record-Trainer.exe.txt")).unwrap();
@@ -374,5 +375,58 @@ fn refuses_a_missing_cheat_table() {
         Err(LaunchError::TableNotFound {
             path: "/missing/table.CT".into()
         })
+    );
+}
+
+#[test]
+fn launches_cheat_engine_with_the_kaka_companion_table() {
+    let f = fixture();
+    // The real game behind a launcher stub, as a Wine process (Windows argv[0]).
+    let mut shipping = Command::new("bash")
+        .args([
+            "-c",
+            r"exec -a 'C:\Game\FakeGame-Win64-Shipping.exe' sleep 60",
+        ])
+        .env("STEAM_COMPAT_DATA_PATH", &f.prefix)
+        .spawn()
+        .unwrap();
+    assert!(wait_until(|| scan_processes().iter().any(|p| p
+        .cmdline
+        .first()
+        .is_some_and(|a| a.ends_with("Shipping.exe")))));
+    let table = f.trainers.join("My Table.CT");
+    fs::write(&table, "<CheatTable/>").unwrap();
+    let mut e = f.entry("Trainer.exe", Some(FAKE_APP_ID));
+    e.table_path = table.to_string_lossy().into_owned();
+    let launched = f.launcher.launch(&e, &scan_processes());
+    let _ = shipping.kill();
+    let _ = shipping.wait();
+    launched.unwrap();
+
+    let companion = f.launcher.companion_dir(&e.id).join("companion.CT");
+    assert_eq!(
+        companion.parent().unwrap().parent().unwrap(),
+        f.tmp.path().join("ce"),
+        "next to the logs folder"
+    );
+    let record = fs::read_to_string(f.proton_dir.join("record-Trainer.exe.txt")).unwrap();
+    let expected = format!(
+        "ARGS:runinprefix {} Z:{}",
+        e.trainer_path,
+        companion.to_string_lossy().replace('/', "\\")
+    );
+    assert!(record.lines().any(|l| l == expected), "{record}");
+    let text = fs::read_to_string(&companion).unwrap();
+    assert!(
+        text.contains(r#"candidates = { "FakeGame-Win64-Shipping.exe" }"#),
+        "the fixture's FakeGame.exe has no Windows argv[0], so it is not a candidate: {text}"
+    );
+    let log = fs::read_dir(f.tmp.path().join("logs"))
+        .unwrap()
+        .map(|d| fs::read_to_string(d.unwrap().path()).unwrap())
+        .collect::<String>();
+    assert!(
+        log.contains("companion.CT"),
+        "the log names the arguments: {log}"
     );
 }

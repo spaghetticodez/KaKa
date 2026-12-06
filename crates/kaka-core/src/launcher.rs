@@ -15,6 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::process::{Pid, Signal, kill_process};
 
+use crate::ce_companion::{attach_candidates, companion_dir, write_companion};
 use crate::model::TrainerEntry;
 use crate::proton::{
     ProcessInfo, TRAINER_ID_ENV, TRAINER_MARKER_ENV, detect_running_games, dirname,
@@ -200,8 +201,38 @@ impl Launcher {
         processes: &[ProcessInfo],
     ) -> Result<LaunchPlan, LaunchError> {
         let plan = self.resolve_plan(entry, processes)?;
-        self.start(entry, &plan)?;
+        let args = self.launch_args(entry, &plan, processes)?;
+        self.start_with(entry, &plan, &args)?;
         Ok(plan)
+    }
+
+    /// `<state>/kaka/ce/<id>`: the companion folder of an entry, next to the logs.
+    pub fn companion_dir(&self, id: &str) -> PathBuf {
+        companion_dir(self.log_dir.parent().unwrap_or(&self.log_dir), id)
+    }
+
+    /// Arguments for `entry`: nothing, its table (direct mode), or (default for
+    /// tables) a fresh companion table that attaches to the game in `processes`.
+    fn launch_args(
+        &self,
+        entry: &TrainerEntry,
+        plan: &LaunchPlan,
+        processes: &[ProcessInfo],
+    ) -> Result<Vec<String>, LaunchError> {
+        if entry.table_path.is_empty() || entry.table_direct {
+            return Ok(trainer_args(entry));
+        }
+        let candidates = attach_candidates(processes, &plan.compat_data_path);
+        let companion = write_companion(
+            &self.companion_dir(&entry.id),
+            &entry.table_path,
+            &candidates,
+        )
+        .map_err(|e| LaunchError::Spawn {
+            message: format!("KaKa companion: {e}"),
+            log_path: None,
+        })?;
+        Ok(vec![wine_path(&companion.to_string_lossy())])
     }
 
     /// Works out which prefix and Proton build to use.
@@ -283,6 +314,16 @@ impl Launcher {
     /// Starts the trainer through Proton and watches it for the startup watch.
     /// Fails with the log tail if it exits with an error in that time.
     pub fn start(&self, entry: &TrainerEntry, plan: &LaunchPlan) -> Result<(), LaunchError> {
+        self.start_with(entry, plan, &trainer_args(entry))
+    }
+
+    /// [`Self::start`] with explicit arguments after the trainer executable.
+    fn start_with(
+        &self,
+        entry: &TrainerEntry,
+        plan: &LaunchPlan,
+        args: &[String],
+    ) -> Result<(), LaunchError> {
         let (log_path, mut log) =
             self.new_log_file(&entry.name)
                 .map_err(|e| LaunchError::Spawn {
@@ -298,8 +339,8 @@ impl Launcher {
         let (_, iso) = utc_stamp(SystemTime::now());
         writeln!(
             log,
-            "# KaKa trainer launch {iso}\n# trainer: {}\n# table:   {}\n# proton:  {} {}\n# prefix:  {}\n# steam:   {}",
-            entry.trainer_path, entry.table_path, plan.proton_script, plan.verb, plan.compat_data_path, plan.client_install_path
+            "# KaKa trainer launch {iso}\n# trainer: {}\n# table:   {}\n# args:    {}\n# proton:  {} {}\n# prefix:  {}\n# steam:   {}",
+            entry.trainer_path, entry.table_path, args.join(" "), plan.proton_script, plan.verb, plan.compat_data_path, plan.client_install_path
         )
         .map_err(spawn_error)?;
 
@@ -308,7 +349,7 @@ impl Launcher {
         let mut child = match Command::new(&plan.proton_script)
             .arg(plan.verb)
             .arg(&entry.trainer_path)
-            .args(trainer_args(entry))
+            .args(args)
             // Trainers often load files next to themselves.
             .current_dir(dirname(&entry.trainer_path))
             .env(

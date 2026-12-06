@@ -103,3 +103,10 @@ tableHasScripts = 此表包含 { $count } 个脚本。Cheat Engine 会以你的�
 tableParseFailed = 无法读取该表：{ $error }
 tableCompanion = KaKa 作弊面板
 tableCompanionHelp = 让 Cheat Engine 自动附加到游戏，并可在 KaKa 中开关表中的作弊项。每次启动时 Cheat Engine 会询问是否运行 KaKa 的伴随脚本。
+cheats = 作弊
+cheatsWaiting = 正在等待 Cheat Engine。当它询问是否运行 Lua 脚本时，请允许以“KAKA =”开头的那个：那是 KaKa 的伴随脚本。
+cheatsNotAttached = Cheat Engine 未附加到游戏。请在 Cheat Engine 中选择游戏进程。
+attachedTo = 已附加到 { $process }
+freeze = 锁定
+setValue = 新数值
+cheatFailed = { $name }：{ $error }

@@ -2,6 +2,7 @@
 //! game that is running. Linux only, local only. GTK4 + libadwaita UI over
 //! `kaka-core`.
 
+mod cheat_panel;
 mod dialogs;
 mod i18n;
 mod settings;

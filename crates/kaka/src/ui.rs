@@ -14,7 +14,7 @@ use kaka_core::library::Library;
 use kaka_core::model::TrainerEntry;
 use kaka_core::trainer_data::{CleanupError, TrainerDataCleanup};
 
-use crate::{dialogs, i18n, settings, tr, trainer_dialog};
+use crate::{cheat_panel, dialogs, i18n, settings, tr, trainer_dialog};
 
 const DEFAULT_COVER: &[u8] = include_bytes!("../../../data/default_game_cover.jpg");
 const LOGO: &[u8] = include_bytes!("../../../data/icons/io.github.spaghetticodez.kaka.png");
@@ -173,7 +173,8 @@ impl Ui {
         add.connect_activate(move |_, _| ui.add_trainer());
         self.window.add_action(&add);
         type Handler = fn(&Rc<Ui>, TrainerEntry);
-        let per_entry: [(&str, Handler); 3] = [
+        let per_entry: [(&str, Handler); 4] = [
+            ("cheats", Ui::show_cheats),
             ("edit", Ui::edit_trainer),
             ("reset", Ui::reset_trainer_data),
             ("remove", Ui::remove_trainer),
@@ -344,7 +345,11 @@ impl Ui {
 
         let menu = gio::Menu::new();
         let target = entry.id.to_variant();
-        let mut items = vec![(tr!("edit"), "win.edit")];
+        let mut items = Vec::new();
+        if !entry.table_path.is_empty() && !entry.table_direct {
+            items.push((tr!("cheats"), "win.cheats"));
+        }
+        items.push((tr!("edit"), "win.edit"));
         if !entry.last_prefix.is_empty() {
             items.push((tr!("resetTrainerData"), "win.reset"));
         }
@@ -453,12 +458,19 @@ impl Ui {
         }
         self.set_busy(id, true);
         let (id, name) = (id.to_owned(), entry.name.clone());
+        let panel_entry =
+            (!entry.table_path.is_empty() && !entry.table_direct).then(|| entry.clone());
         self.background(
             move |l| l.launch(&entry),
             move |ui, result| {
                 ui.set_busy(&id, false);
                 match result {
-                    Ok(()) => ui.toast(&tr!("launched", name = name.as_str()), 2),
+                    Ok(()) => {
+                        ui.toast(&tr!("launched", name = name.as_str()), 2);
+                        if let Some(entry) = panel_entry {
+                            cheat_panel::open(ui, entry);
+                        }
+                    }
                     Err(LaunchError::AlreadyRunning { name }) => {
                         ui.toast(&tr!("trainerAlreadyRunning", name = name.as_str()), 2)
                     }
@@ -523,6 +535,10 @@ impl Ui {
                 }
             },
         );
+    }
+
+    fn show_cheats(self: &Rc<Self>, entry: TrainerEntry) {
+        cheat_panel::open(self, entry);
     }
 
     fn reset_trainer_data(self: &Rc<Self>, entry: TrainerEntry) {

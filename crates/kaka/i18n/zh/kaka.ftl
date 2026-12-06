@@ -24,7 +24,8 @@ removeTrainerConfirm =
     修改器文件本身不会被删除。
 trainerAdded = 修改器已添加
 trainerUpdated = 修改器已更新
-requiredFields = 游戏名称和修改器文件为必填项。
+trainerRequired = 请选择修改器文件 (.exe)。
+nameRequired = 请输入游戏名称。
 invalidAppId = Steam AppID 必须是正整数。
 setting = 设置
 language = 语言

@@ -60,7 +60,18 @@ fn pick_button() -> gtk::Button {
     gtk::Button::builder().valign(gtk::Align::Center).build()
 }
 
-/// The validated entry, or the message to show.
+/// The input a validation error is about; the dialog focuses it, which also
+/// scrolls it into view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Field {
+    Trainer,
+    Table,
+    Name,
+    AppId,
+}
+
+/// The validated entry, or the field to fix and the message to show.
+/// Checks follow the dialog's top-to-bottom order.
 pub fn validate(
     initial: Option<&TrainerEntry>,
     name: &str,
@@ -68,10 +79,31 @@ pub fn validate(
     cover: &str,
     table: &str,
     app_id: &str,
-) -> Result<TrainerEntry, String> {
+) -> Result<TrainerEntry, (Field, String)> {
+    if trainer_path.is_empty() {
+        // With a table, the trainer must be Cheat Engine: say so right away.
+        let message = if table.is_empty() {
+            tr!("trainerRequired")
+        } else {
+            tr!("tableNeedsCheatEngine")
+        };
+        return Err((Field::Trainer, message));
+    }
+    if !Path::new(trainer_path).is_file() {
+        return Err((
+            Field::Trainer,
+            tr!("trainerPathNotFound", trainerPath = trainer_path),
+        ));
+    }
+    let is_ct = Path::new(table)
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("ct"));
+    if !table.is_empty() && !(is_ct && Path::new(table).is_file()) {
+        return Err((Field::Table, tr!("tableNotFound", tablePath = table)));
+    }
     let name = name.trim();
-    if name.is_empty() || trainer_path.is_empty() {
-        return Err(tr!("requiredFields"));
+    if name.is_empty() {
+        return Err((Field::Name, tr!("nameRequired")));
     }
     let app_id = app_id.trim();
     let steam_app_id = if app_id.is_empty() {
@@ -79,18 +111,9 @@ pub fn validate(
     } else {
         match app_id.parse::<u64>() {
             Ok(n) if n > 0 => Some(n),
-            _ => return Err(tr!("invalidAppId")),
+            _ => return Err((Field::AppId, tr!("invalidAppId"))),
         }
     };
-    if !Path::new(trainer_path).is_file() {
-        return Err(tr!("trainerPathNotFound", trainerPath = trainer_path));
-    }
-    let is_ct = Path::new(table)
-        .extension()
-        .is_some_and(|e| e.eq_ignore_ascii_case("ct"));
-    if !table.is_empty() && !(is_ct && Path::new(table).is_file()) {
-        return Err(tr!("tableNotFound", tablePath = table));
-    }
     // Tables only make sense for Cheat Engine itself (cheatengine-x86_64.exe,
     // -i386, ...). "Cheat Engine.exe" is refused too: it is only a launcher
     // that exits at once, so KaKa could not track or stop it.
@@ -99,7 +122,7 @@ pub fn validate(
         .and_then(|n| n.to_str())
         .is_some_and(|n| n.to_ascii_lowercase().starts_with("cheatengine"));
     if !table.is_empty() && !is_cheat_engine {
-        return Err(tr!("tableNeedsCheatEngine"));
+        return Err((Field::Trainer, tr!("tableNeedsCheatEngine")));
     }
     let mut entry = TrainerEntry::new(
         initial.map_or_else(TrainerEntry::new_id, |e| e.id.clone()),
@@ -289,15 +312,9 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
         .build();
     app_id_group.add(&app_id_row);
 
-    let error = gtk::Label::builder()
-        .wrap(true)
-        .xalign(0.0)
-        .visible(false)
-        .selectable(true)
-        .build();
-    error.add_css_class("error");
-    let error_group = adw::PreferencesGroup::new();
-    error_group.add(&error);
+    // Errors show under the header bar: Save is at the top while the field to
+    // fix may be scrolled out of view. Messages can contain paths: no markup.
+    let error = adw::Banner::builder().use_markup(false).build();
 
     if let Some(e) = &initial {
         name_row.set_text(&e.name);
@@ -307,11 +324,12 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
     }
 
     let page = adw::PreferencesPage::new();
-    for group in [&files, &table_group, &game, &app_id_group, &error_group] {
+    for group in [&files, &table_group, &game, &app_id_group] {
         page.add(group);
     }
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    toolbar.add_top_bar(&error);
     toolbar.set_content(Some(&page));
     dialog.set_child(Some(&toolbar));
 
@@ -364,8 +382,8 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
     let show_error = {
         let error = error.clone();
         move |text: Option<String>| {
-            error.set_visible(text.is_some());
-            error.set_label(text.as_deref().unwrap_or_default());
+            error.set_title(text.as_deref().unwrap_or_default());
+            error.set_revealed(text.is_some());
         }
     };
 
@@ -525,7 +543,16 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
                     on_save(entry);
                     dialog2.close();
                 }
-                Err(message) => show_error(Some(message)),
+                Err((field, message)) => {
+                    show_error(Some(message));
+                    // Focus scrolls the field into view.
+                    match field {
+                        Field::Trainer => trainer_button.grab_focus(),
+                        Field::Table => table_button.grab_focus(),
+                        Field::Name => name_row.grab_focus(),
+                        Field::AppId => app_id_row.grab_focus(),
+                    };
+                }
             }
         });
     }
@@ -647,19 +674,27 @@ mod tests {
 
         assert_eq!(
             validate(None, "  ", path, "", "", ""),
-            Err(tr!("requiredFields"))
+            Err((Field::Name, tr!("nameRequired")))
         );
         assert_eq!(
             validate(None, "Game", "", "", "", ""),
-            Err(tr!("requiredFields"))
+            Err((Field::Trainer, tr!("trainerRequired")))
+        );
+        assert_eq!(
+            validate(None, "", "", "", "", ""),
+            Err((Field::Trainer, tr!("trainerRequired"))),
+            "the topmost field is reported first"
         );
         assert_eq!(
             validate(None, "Game", path, "", "", "0"),
-            Err(tr!("invalidAppId"))
+            Err((Field::AppId, tr!("invalidAppId")))
         );
         assert_eq!(
             validate(None, "Game", "/missing/t.exe", "", "", ""),
-            Err(tr!("trainerPathNotFound", trainerPath = "/missing/t.exe"))
+            Err((
+                Field::Trainer,
+                tr!("trainerPathNotFound", trainerPath = "/missing/t.exe")
+            ))
         );
 
         let added = validate(None, " Game ", path, "/c.png", "", "1245620").unwrap();
@@ -687,11 +722,14 @@ mod tests {
 
         assert_eq!(
             validate(None, "Game", path, "", "/missing/t.CT", ""),
-            Err(tr!("tableNotFound", tablePath = "/missing/t.CT"))
+            Err((
+                Field::Table,
+                tr!("tableNotFound", tablePath = "/missing/t.CT")
+            ))
         );
         assert_eq!(
             validate(None, "Game", path, "", path, ""),
-            Err(tr!("tableNotFound", tablePath = path)),
+            Err((Field::Table, tr!("tableNotFound", tablePath = path))),
             "an existing file that is not a .CT is refused"
         );
         let ct = std::env::temp_dir().join(format!("kaka_dialog_{}.CT", std::process::id()));
@@ -699,8 +737,13 @@ mod tests {
         let ct = ct.to_str().unwrap().to_owned();
         assert_eq!(
             validate(None, "Game", path, "", &ct, ""),
-            Err(tr!("tableNeedsCheatEngine")),
+            Err((Field::Trainer, tr!("tableNeedsCheatEngine"))),
             "a table on a non-CE trainer would just be a stray argument"
+        );
+        assert_eq!(
+            validate(None, "Game", "", "", &ct, ""),
+            Err((Field::Trainer, tr!("tableNeedsCheatEngine"))),
+            "a table without a trainer asks for Cheat Engine, not just any .exe"
         );
         let ce_dir = std::env::temp_dir().join(format!("kaka_dialog_ce_{}", std::process::id()));
         std::fs::create_dir_all(&ce_dir).unwrap();
@@ -710,7 +753,7 @@ mod tests {
         std::fs::write(&launcher, "MZ").unwrap();
         assert_eq!(
             validate(None, "Game", launcher.to_str().unwrap(), "", &ct, ""),
-            Err(tr!("tableNeedsCheatEngine")),
+            Err((Field::Trainer, tr!("tableNeedsCheatEngine"))),
             "the CE launcher exits at once; KaKa could not track or stop it"
         );
         let with_table = validate(None, "Game", ce.to_str().unwrap(), "", &ct, "").unwrap();

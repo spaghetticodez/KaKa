@@ -24,7 +24,8 @@ removeTrainerConfirm =
     The trainer file itself is not deleted.
 trainerAdded = Trainer added
 trainerUpdated = Trainer updated
-requiredFields = Game name and trainer file are required.
+trainerRequired = Pick the trainer file (.exe).
+nameRequired = Enter the game name.
 invalidAppId = Steam AppID must be a positive number.
 setting = Settings
 language = Language

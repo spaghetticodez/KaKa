@@ -31,8 +31,24 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    from the Cheat Engine folder as the trainer (not `Cheat Engine.exe`, which only starts the other one
    and exits). After your first table, KaKa fills Cheat Engine in for you. KaKa shows how many values and
    scripts the table has before you save it.
-3. Start the game, then click **Launch**. Cheat Engine opens with the table. If the table does not
-   attach by itself, click the computer icon in Cheat Engine and pick the game's process.
+3. Start the game, then click **Launch**. Cheat Engine opens with the table. Many tables have an
+   "attach" entry: switch that on first. Otherwise click the computer icon in Cheat Engine and pick
+   the game's process. Cheat Engine asks **"Keep the current address list/code list?"**: answer
+   **Yes**. "No" empties the table (close Cheat Engine and launch again to get it back).
+4. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
+
+## Troubleshooting
+
+- **The mouse is stuck in one window.** Games confine the cursor to their window, and Cheat Engine
+  shares the game's Wine session. Pause the game before you switch to Cheat Engine; if the cursor is
+  still stuck, switch workspaces with the keyboard.
+- **A blank white window.** Cheat Engine opens an empty white window next to its main window under
+  Wine. Ignore it; it closes with Cheat Engine.
+- **A blank dialog that blocks Cheat Engine.** Under Wine a question can come up without its text or
+  buttons. Usually it is the "Keep the current address list" question above: focus it and press
+  **Y**.
+- **CEShare.** On its first start Cheat Engine asks whether to use CEShare table lookups. That
+  service is online; answer **No** if you only use your own tables.
 
 ## Safety
 

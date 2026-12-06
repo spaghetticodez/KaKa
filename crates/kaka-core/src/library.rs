@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use crate::ce_state::{CeState, Command, read_state, send};
 use crate::game_info::{GameSuggestion, suggestion_for};
 use crate::language::LANGUAGE_OPTIONS;
 use crate::launcher::{EventHandler, LaunchError, LaunchPlan, Launcher};
@@ -61,6 +62,8 @@ pub trait Backend: Send + Sync {
     fn set_steam_path(&self, path: &str);
     fn steam_root(&self) -> Option<String>;
     fn log_dir(&self) -> PathBuf;
+    /// Folder of the entry's Cheat Engine companion.
+    fn companion_dir(&self, id: &str) -> PathBuf;
     /// Called from a watcher thread when a trainer this session started starts or exits.
     fn set_event_handler(&self, handler: EventHandler);
 }
@@ -96,6 +99,9 @@ impl Backend for Launcher {
     }
     fn log_dir(&self) -> PathBuf {
         Launcher::log_dir(self).to_path_buf()
+    }
+    fn companion_dir(&self, id: &str) -> PathBuf {
+        Launcher::companion_dir(self, id)
     }
     fn set_event_handler(&self, handler: EventHandler) {
         Launcher::set_event_handler(self, handler)
@@ -226,6 +232,16 @@ impl Library {
     /// Folder with the per-launch trainer logs.
     pub fn log_dir(&self) -> PathBuf {
         self.backend.log_dir()
+    }
+
+    /// What Cheat Engine's companion last reported for `entry`, if it runs.
+    pub fn cheat_state(&self, entry: &TrainerEntry) -> Option<CeState> {
+        read_state(&self.backend.companion_dir(&entry.id))
+    }
+
+    /// Queues a switch or value for the companion; returns its sequence number.
+    pub fn send_cheat(&self, entry: &TrainerEntry, command: &Command) -> io::Result<u64> {
+        send(&self.backend.companion_dir(&entry.id), command)
     }
 
     /// Whether entry `id`'s trainer runs: started by this session and its
@@ -455,6 +471,7 @@ impl Library {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ce_state::Command;
     use crate::launcher::LauncherEvent;
     use std::fs;
     use std::sync::atomic::{AtomicUsize, Ordering};
@@ -509,6 +526,7 @@ mod tests {
         stubborn: Mutex<bool>,
         steam_path: Mutex<String>,
         handler: Mutex<Option<EventHandler>>,
+        companion_root: Mutex<PathBuf>,
     }
 
     impl FakeBackend {
@@ -576,6 +594,9 @@ mod tests {
         fn log_dir(&self) -> PathBuf {
             PathBuf::from("/logs")
         }
+        fn companion_dir(&self, id: &str) -> PathBuf {
+            lock(&self.companion_root).join(id)
+        }
         fn set_event_handler(&self, handler: EventHandler) {
             *lock(&self.handler) = Some(handler);
         }
@@ -603,6 +624,28 @@ mod tests {
 
     fn trainer(id: &str) -> TrainerEntry {
         TrainerEntry::new(id, format!("Game {id}"), format!("/t/{id}.exe"))
+    }
+
+    #[test]
+    fn cheats_go_through_the_companion_folder() {
+        let f = fixture();
+        let tmp = tempfile::tempdir().unwrap();
+        *lock(&f.backend.companion_root) = tmp.path().to_path_buf();
+        let entry = trainer("a");
+        let dir = tmp.path().join("a");
+        fs::create_dir_all(&dir).unwrap();
+        assert_eq!(f.library.cheat_state(&entry), None, "no companion yet");
+        fs::write(
+            dir.join("state.tsv"),
+            "KAKA-CE 1\nattached\t7\tG.exe\nack\t0\nEND\n",
+        )
+        .unwrap();
+        assert_eq!(f.library.cheat_state(&entry).map(|s| s.pid), Some(7));
+        assert_eq!(f.library.send_cheat(&entry, &Command::On(5)).unwrap(), 1);
+        assert_eq!(
+            fs::read_to_string(dir.join("commands.tsv")).unwrap(),
+            "1\ton\t5\n"
+        );
     }
 
     struct Fixture {
@@ -837,6 +880,9 @@ mod tests {
             }
             fn log_dir(&self) -> PathBuf {
                 PathBuf::new()
+            }
+            fn companion_dir(&self, id: &str) -> PathBuf {
+                PathBuf::from("/ce").join(id)
             }
             fn set_event_handler(&self, _: EventHandler) {}
         }

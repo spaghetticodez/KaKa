@@ -22,12 +22,38 @@ function getApplication()
   return { Title = 'Cheat Engine' }
 end
 
+-- Like Cheat Engine under Wine: it cannot look up its own exports, and the
+-- game's symbols are only there from the second lookup on (they load late).
+-- STUB.no_user32: no symbols at all. STUB.code_differs: the game's user32 is
+-- not the one mapped in Cheat Engine.
+local target_lookups = 0
 function getAddressSafe(name, localsymbols)
-  assert(localsymbols == true, 'must look up symbols of Cheat Engine itself')
-  if STUB.no_user32 then
+  if localsymbols or STUB.no_user32 or STUB.opened == 0 then
+    return nil
+  end
+  target_lookups = target_lookups + 1
+  if target_lookups < 2 then
     return nil
   end
   return ({ ['user32.ShowWindow'] = SHOW_WINDOW, ['user32.IsWindowVisible'] = IS_WINDOW_VISIBLE })[name]
+end
+
+local function code(address, here)
+  local bytes = {}
+  for i = 1, 64 do
+    bytes[i] = (address + i + ((here and STUB.code_differs) and 1 or 0)) % 256
+  end
+  return bytes
+end
+
+function readBytes(address, count, as_table)
+  assert(count == 64 and as_table, 'reads 64 bytes as a table')
+  return code(address, false)
+end
+
+function readBytesLocal(address, count, as_table)
+  assert(count == 64 and as_table, 'reads 64 bytes as a table')
+  return code(address, true)
 end
 
 function executeCodeLocalEx(address, ...)

@@ -143,14 +143,50 @@ local function write_state()
   os.rename(tmp, file('state.tsv'))
 end
 
+-- user32 functions as Cheat Engine itself can call them. Under Wine,
+-- Cheat Engine cannot look up its own exports, so a function is looked up
+-- in the game (same Wine prefix, same user32.dll) and used only if the same
+-- 64 code bytes sit at that address in Cheat Engine too. Found addresses are
+-- kept; a missing one is looked up again on the next tick (the game's
+-- symbols load a moment after attaching).
+local user32 = {}
+
+local function same_code(address)
+  local there = readBytes(address, 64, true)
+  local here = readBytesLocal(address, 64, true)
+  if type(there) ~= 'table' or type(here) ~= 'table' or #there ~= 64 or #here ~= 64 then
+    return false
+  end
+  for i = 1, 64 do
+    if there[i] ~= here[i] then
+      return false
+    end
+  end
+  return true
+end
+
+local function native(name)
+  if user32[name] == nil then
+    local address = getAddressSafe('user32.' .. name, true)
+    if address == nil and getOpenedProcessID() ~= 0 then
+      local there = getAddressSafe('user32.' .. name)
+      if there ~= nil and same_code(there) then
+        address = there
+      end
+    end
+    user32[name] = address
+  end
+  return user32[name]
+end
+
 -- Cheat Engine's application window (the one behind its taskbar button)
 -- has no content; under Wine it appears as a blank white window. It is a
 -- top-level window of this process titled like the application, and not
--- the main form. user32 is called inside Cheat Engine itself.
+-- the main form. Closing it would end Cheat Engine, so it is hidden.
 local GW_HWNDFIRST, GW_HWNDNEXT, SW_HIDE = 0, 2, 0
 local function hide_blank_window()
-  local show = getAddressSafe('user32.ShowWindow', true)
-  local visible = getAddressSafe('user32.IsWindowVisible', true)
+  local show = native('ShowWindow')
+  local visible = native('IsWindowVisible')
   if show == nil or visible == nil then
     return
   end

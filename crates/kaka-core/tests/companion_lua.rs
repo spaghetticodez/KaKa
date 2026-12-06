@@ -26,6 +26,47 @@ fn lua() -> Option<String> {
         })
 }
 
+/// Runs the companion for `dir` under the stub: `setup` before it, `driver` after.
+fn run(lua: &str, dir: &Path, setup: &str, driver: &str) {
+    let stub = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_ce.lua"))
+        .unwrap();
+    let companion = companion_lua(
+        "/t/my tables/x.CT",
+        &dir.to_string_lossy(),
+        &["Missing.exe".into(), "Game-Win64-Shipping.exe".into()],
+        "/",
+    );
+    let script = dir.join("run.lua");
+    fs::write(&script, format!("{stub}\n{setup}\n{companion}\n{driver}")).unwrap();
+    let out = Command::new(lua).arg(&script).output().unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+#[test]
+fn the_blank_window_stays_when_user32_cannot_be_verified() {
+    let Some(lua) = lua() else {
+        assert!(std::env::var_os("CI").is_none(), "CI must install lua5.4");
+        return;
+    };
+    for setup in ["STUB.code_differs = true", "STUB.no_user32 = true"] {
+        let tmp = tempfile::tempdir().unwrap();
+        let driver = r#"
+STUB.run(4)
+assert(STUB.visible[200] == true, "left alone")
+for _, call in ipairs(STUB.native_calls) do
+  error("no native call may happen")
+end
+assert(STUB.loaded ~= nil, "the companion itself keeps working")
+"#;
+        run(&lua, tmp.path(), setup, driver);
+        assert!(tmp.path().join("state.tsv").exists(), "{setup}");
+    }
+}
+
 #[test]
 fn companion_attaches_loads_the_table_and_follows_commands() {
     let Some(lua) = lua() else {
@@ -41,14 +82,6 @@ fn companion_attaches_loads_the_table_and_follows_commands() {
         "1\ton\t1\n2\tset\t2\t250\n3\ton\t4\n4\toff\t99\n5\ton\t3\n6\ton\t1",
     )
     .unwrap();
-    let stub = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_ce.lua"))
-        .unwrap();
-    let companion = companion_lua(
-        "/t/my tables/x.CT",
-        &dir.to_string_lossy(),
-        &["Missing.exe".into(), "Game-Win64-Shipping.exe".into()],
-        "/",
-    );
     let driver = r#"
 STUB.run(3)
 assert(STUB.loaded == "/t/my tables/x.CT", "table loaded")
@@ -65,19 +98,8 @@ assert(STUB.visible[100] and STUB.visible[300], "the main form and other process
 STUB.visible[200] = true
 STUB.run(1)
 assert(STUB.visible[200] == false, "hidden again")
--- Without user32 (another platform): nothing happens, nothing fails.
-STUB.no_user32, STUB.visible[200] = true, true
-STUB.run(1)
-assert(STUB.visible[200] == true)
 "#;
-    let script = dir.join("run.lua");
-    fs::write(&script, format!("{stub}\n{companion}\n{driver}")).unwrap();
-    let out = Command::new(&lua).arg(&script).output().unwrap();
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    run(&lua, dir, "", driver);
 
     let text = fs::read_to_string(dir.join("state.tsv")).unwrap();
     assert!(!text.contains('\r'), "binary mode: no CRLF");

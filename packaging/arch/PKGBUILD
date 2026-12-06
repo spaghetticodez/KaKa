@@ -1,7 +1,7 @@
 # Maintainer: spaghetticodez <81798765+spaghetticodez@users.noreply.github.com>
 # Builds KaKa from the tagged source release. Local build: makepkg -si
 pkgname=kaka
-pkgver=2.1.1
+pkgver=2.2.0
 pkgrel=1
 pkgdesc="Run your own Windows game trainers inside the running game's Proton prefix"
 arch=('x86_64')
@@ -13,7 +13,7 @@ makedepends=('cargo')
 # The release profile strips symbols: no separate debug package.
 options=('!debug')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('768e02015d23b13806a35005ebbaf6ea388457f73b4c4041ac0db21817f79b19')
+sha256sums=('5f00a684160766c560ef78a8e8d4d152c1df27ba955d3a007def307e1826a949')
 
 _srcdir() {
   echo "$srcdir/KaKa-$pkgver"

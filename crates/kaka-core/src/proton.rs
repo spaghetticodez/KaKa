@@ -15,7 +15,7 @@ pub const TRAINER_ID_ENV: &str = "KAKA_TRAINER_ID";
 const PROTON_VERBS: [&str; 3] = ["waitforexitandrun", "run", "runinprefix"];
 
 /// Wine/Proton helper executables; never used as a game's name.
-const WINE_HELPERS: [&str; 13] = [
+pub(crate) const WINE_HELPERS: [&str; 13] = [
     "steam.exe",
     "services.exe",
     "winedevice.exe",

@@ -1,0 +1,174 @@
+-- KaKa companion script for Cheat Engine (protocol 1). KaKa generated the
+-- KAKA = {...} block above; this part never changes. It does three things:
+--   1. attaches Cheat Engine to the running game (first name in
+--      KAKA.candidates that is running),
+--   2. loads your table (KAKA.table). Cheat Engine asks again before it runs
+--      that table's own Lua script,
+--   3. every 0.5 s writes the table's entries (name, on/off, value) to
+--      KAKA.dir/state.tsv and applies the switches and values KaKa wrote to
+--      KAKA.dir/commands.tsv. Text from those files is never run as code.
+local PROTOCOL = 'KAKA-CE 1'
+local MAX_ERRORS = 20
+local last_seq = 0
+local errors = {}
+local attached = ''
+
+local function file(name)
+  return KAKA.dir .. KAKA.sep .. name
+end
+
+local function clean(value)
+  if value == nil then
+    return ''
+  end
+  return (tostring(value):gsub('[\t\r\n]', ' '))
+end
+
+local function fail(seq, message)
+  errors[#errors + 1] = { seq, clean(message) }
+  if #errors > MAX_ERRORS then
+    table.remove(errors, 1)
+  end
+end
+
+local function attach()
+  for _, name in ipairs(KAKA.candidates) do
+    local pid = getProcessIDFromProcessName(name)
+    if pid ~= nil and pid ~= 0 then
+      openProcess(pid)
+      attached = name
+      return
+    end
+  end
+end
+
+-- Switches a record on or off. Some entries switch themselves off again
+-- right after they ran (one-shot actions), so reading Active back proves
+-- nothing: a failure is what Cheat Engine reports to OnActivationFailure.
+-- The table's own handler keeps working and is put back afterwards.
+local function switch(seq, record, want)
+  local failure = nil
+  local own = nil
+  local hooked = false
+  if want then
+    hooked = pcall(function()
+      own = record.OnActivationFailure
+      record.OnActivationFailure = function(r, reason, text)
+        failure = text or tostring(reason)
+        if own ~= nil then
+          return own(r, reason, text)
+        end
+        return false
+      end
+    end)
+  end
+  record.Active = want
+  if hooked then
+    record.OnActivationFailure = own
+  end
+  if failure ~= nil then
+    fail(seq, 'could not switch on: ' .. failure)
+  end
+end
+
+local function apply(line)
+  local seq, verb, id, arg = line:match('^(%d+)\t(%a+)\t(%d+)\t?(.*)$')
+  seq = tonumber(seq)
+  if seq == nil or seq <= last_seq then
+    return
+  end
+  last_seq = seq
+  local record = getAddressList().getMemoryRecordByID(tonumber(id))
+  if record == nil then
+    return fail(seq, 'no entry ' .. id)
+  end
+  if verb == 'on' or verb == 'off' then
+    switch(seq, record, verb == 'on')
+  elseif verb == 'set' then
+    record.Value = arg
+  else
+    fail(seq, 'unknown command ' .. verb)
+  end
+end
+
+local function read_commands()
+  local f = io.open(file('commands.tsv'), 'rb')
+  if f == nil then
+    return
+  end
+  local data = f:read('a')
+  f:close()
+  -- Only complete lines: KaKa may be appending right now.
+  for line in data:gmatch('([^\n]*)\n') do
+    local ok, message = pcall(apply, line)
+    if not ok then
+      fail(last_seq, message)
+    end
+  end
+end
+
+local function write_state()
+  local tmp = file('state.tmp')
+  -- Binary mode: text mode on Windows would write \r\n.
+  local f = io.open(tmp, 'wb')
+  if f == nil then
+    return
+  end
+  f:write(PROTOCOL, '\n')
+  f:write('attached\t', getOpenedProcessID(), '\t', clean(attached), '\n')
+  f:write('ack\t', last_seq, '\n')
+  local list = getAddressList()
+  for i = 0, list.Count - 1 do
+    local r = list[i]
+    local parent = -1
+    if r.Parent ~= nil then
+      parent = r.Parent.ID
+    end
+    f:write('rec\t', r.ID, '\t', parent, '\t', r.Type, '\t', r.Active and 1 or 0, '\t',
+      r.IsGroupHeader and 1 or 0, '\t', clean(r.Value), '\t', clean(r.Description), '\n')
+    for d = 0, r.DropDownCount - 1 do
+      f:write('opt\t', r.ID, '\t', clean(r.DropDownValue[d]), '\t',
+        clean(r.DropDownDescription[d]), '\n')
+    end
+  end
+  for _, e in ipairs(errors) do
+    f:write('err\t', e[1], '\t', e[2], '\n')
+  end
+  f:write('END\n')
+  f:close()
+  -- Windows rename does not replace an existing file.
+  os.remove(file('state.tsv'))
+  os.rename(tmp, file('state.tsv'))
+end
+
+local function tick()
+  local ok, message = pcall(function()
+    if getOpenedProcessID() == 0 then
+      attach()
+    end
+    read_commands()
+    write_state()
+  end)
+  if not ok then
+    fail(last_seq, message)
+  end
+end
+
+-- Start after Cheat Engine has finished loading this companion table.
+createTimer(100, function()
+  -- Attach before loading: with a table loaded, opening a process asks
+  -- "Keep the current address list/code list?".
+  attach()
+  -- As if the table had been opened directly: its folder is searched for .lua files.
+  package.path = package.path .. ';' .. KAKA.table_dir .. KAKA.sep .. '?.lua'
+  loadTable(KAKA.table, false)
+  -- Ctrl+S must save your table, not this generated companion.
+  local save = getMainForm().findComponentByName('SaveDialog1')
+  if save ~= nil then
+    save.FileName = KAKA.table
+  end
+  local timer = createTimer(nil)
+  timer.Interval = 500
+  timer.OnTimer = tick
+  tick()
+end)

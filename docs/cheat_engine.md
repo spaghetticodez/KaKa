@@ -70,13 +70,19 @@ The companion only reads switches and values from KaKa's own folder
 - **A blank dialog that blocks Cheat Engine.** Under Wine a question can come up without its text or
   buttons. Usually it is the "Keep the current address list" question (direct mode, above): focus it and press
   **Y**.
-- **"Library Injection failed or invalid module".** Cheat Engine's Lua window can show this the
-  first time a table switches on Mono support after the game started. Cheat Engine has loaded its
-  Mono helper into the game but under Wine does not see the helper's functions in time. Switch the
-  entry on again; the second try finds the helper and works. Close the Lua window; Cheat Engine
-  keeps running.
 - **CEShare.** On its first start Cheat Engine asks whether to use CEShare table lookups. That
   service is online; answer **No** if you only use your own tables.
+
+## Known issues
+
+- **"Library Injection failed or invalid module" on the first Mono activation.** The first time a
+  table switches on Mono support after the game started (e.g. an "Attach to game (also activates
+  Mono)" entry), Cheat Engine's Lua window shows this message and KaKa reports the entry as failed.
+  Cheat Engine has loaded its Mono helper into the game, but under Wine it does not see the
+  helper's functions in time. **Workaround:** close the Lua window and switch the entry on again;
+  the second try works. This comes from Cheat Engine's own Mono script, not from KaKa or the
+  table; KaKa does not retry by itself because that would run the table's script a second time
+  without you asking.
 
 ## Safety
 

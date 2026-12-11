@@ -40,7 +40,7 @@ When KaKa is closed, it stops the trainers it started (only those — the game a
 
 KaKa can also open a Cheat Engine table (`.CT`) in the running game, with your own Cheat Engine: pick
 `cheatengine-x86_64.exe` as the trainer and the table under **Cheat Engine table**. KaKa shows what the
-table contains before you save it. Setup and safety notes: [Cheat Engine tables](docs/cheat_engine.md).
+table contains before you save it. Setup, safety notes and known issues: [Cheat Engine tables](docs/cheat_engine.md).
 
 ## Build and install
 

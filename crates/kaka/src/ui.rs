@@ -34,6 +34,7 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     title: adw::WindowTitle,
+    storage_warning: adw::Banner,
     add_button: gtk::Button,
     settings_button: gtk::Button,
     quit_button: gtk::Button,
@@ -106,6 +107,8 @@ impl Ui {
         toasts.set_child(Some(&stack));
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
+        let storage_warning = adw::Banner::builder().use_markup(false).build();
+        toolbar.add_top_bar(&storage_warning);
         toolbar.set_content(Some(&toasts));
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -119,6 +122,7 @@ impl Ui {
             window,
             toasts,
             title,
+            storage_warning,
             add_button,
             settings_button,
             quit_button,
@@ -169,6 +173,9 @@ impl Ui {
         });
 
         let add = gio::SimpleAction::new("add", None);
+        let can_add = !self.library.protection().library;
+        self.add_button.set_sensitive(can_add);
+        add.set_enabled(can_add);
         let ui = Rc::clone(self);
         add.connect_activate(move |_, _| ui.add_trainer());
         self.window.add_action(&add);
@@ -262,6 +269,22 @@ impl Ui {
         self.add_button.set_tooltip_text(Some(&tr!("addTrainer")));
         self.settings_button.set_tooltip_text(Some(&tr!("setting")));
         self.quit_button.set_tooltip_text(Some(&tr!("quit")));
+        let blocked = self.library.protection();
+        if blocked.library || blocked.config {
+            let files = match (blocked.library, blocked.config) {
+                (true, true) => "library.json, config.json",
+                (true, false) => "library.json",
+                _ => "config.json",
+            };
+            let warning = tr!("storageBlocked", files = files);
+            if blocked.library {
+                self.empty.set_title(kaka_core::storage::LIBRARY_FILE_NAME);
+                self.empty.set_description(Some(&warning));
+                return;
+            }
+            self.storage_warning.set_title(&warning);
+            self.storage_warning.set_revealed(true);
+        }
         let text = tr!("libraryEmpty");
         let (first, rest) = text.split_once('\n').unwrap_or((&text, ""));
         self.empty.set_title(first);

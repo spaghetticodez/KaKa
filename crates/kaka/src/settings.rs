@@ -170,6 +170,16 @@ pub fn open(ui: &Rc<Ui>) {
     }
     group.add(&cheat_engine);
 
+    if ui.library.protection().config {
+        language.set_sensitive(false);
+        steam.set_sensitive(false);
+        cheat_engine.set_sensitive(false);
+        // AT-SPI exposes the suffix buttons separately from the rows.
+        for button in [set, reset, ce_set, ce_reset] {
+            button.set_sensitive(false);
+        }
+    }
+
     // Trainer logs.
     let log_dir = ui.library.log_dir();
     let logs = row(&tr!("trainerLogs"), &log_dir.display().to_string());

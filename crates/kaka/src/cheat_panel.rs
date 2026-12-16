@@ -36,6 +36,7 @@ struct Panel {
     ui: Rc<Ui>,
     entry: TrainerEntry,
     title: adw::WindowTitle,
+    content: gtk::Stack,
     group: adw::PreferencesGroup,
     rows: RefCell<Vec<gtk::Widget>>,
     live: RefCell<HashMap<u32, Live>>,
@@ -44,6 +45,8 @@ struct Panel {
     updating: Cell<bool>,
     in_flight: Cell<bool>,
     open: Cell<bool>,
+    /// Distinguish initial startup from a missed update after connecting.
+    connected_once: Cell<bool>,
     /// Commands sent but not yet acknowledged: their rows keep the user's choice.
     pending: RefCell<Pending>,
     /// Command sequence -> description, to name failed commands.
@@ -59,9 +62,16 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     let group = adw::PreferencesGroup::new();
     let page = adw::PreferencesPage::new();
     page.add(&group);
+    let content = gtk::Stack::new();
+    content.add_named(&page, Some("controls"));
+    let disconnected = adw::StatusPage::builder()
+        .icon_name("dialog-warning-symbolic")
+        .title(tr!("cheatsDisconnected"))
+        .build();
+    content.add_named(&disconnected, Some("disconnected"));
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
-    toolbar.set_content(Some(&page));
+    toolbar.set_content(Some(&content));
     let dialog = adw::Dialog::builder()
         .title(format!("{} · {}", tr!("cheats"), entry.name))
         .content_width(560)
@@ -73,6 +83,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         ui: Rc::clone(ui),
         entry,
         title,
+        content,
         group,
         rows: RefCell::default(),
         live: RefCell::default(),
@@ -80,6 +91,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         updating: Cell::new(false),
         in_flight: Cell::new(false),
         open: Cell::new(true),
+        connected_once: Cell::new(false),
         pending: RefCell::default(),
         sent: RefCell::default(),
         errors_seen: Cell::new(0),
@@ -129,9 +141,18 @@ impl Panel {
 
     fn show(self: &Rc<Self>, state: Option<CeState>) {
         let Some(state) = state else {
-            self.title.set_subtitle(&tr!("cheatsWaiting"));
+            // Windows briefly removes state.tsv during replacement. Pause at
+            // once, but only announce a disconnect after two missed reads.
+            if self.connected_once.get() && !self.group.is_sensitive() {
+                self.title.set_subtitle("");
+                self.content.set_visible_child_name("disconnected");
+            }
+            self.group.set_sensitive(false);
             return;
         };
+        self.connected_once.set(true);
+        self.content.set_visible_child_name("controls");
+        self.group.set_sensitive(true);
         if state.ack < self.last_ack.get() {
             // A new Cheat Engine run: its sequence numbers start again.
             self.errors_seen.set(0);
@@ -145,14 +166,15 @@ impl Panel {
             (_, name) => tr!("attachedTo", process = name),
         };
         self.title.set_subtitle(&subtitle);
-        if *self.shape.borrow() != state.shape() {
-            self.rebuild(&state);
+        let shape = state.shape();
+        if *self.shape.borrow() != shape {
+            self.rebuild(&state, shape);
         }
         self.update(&state);
         self.report_errors(&state);
     }
 
-    fn rebuild(self: &Rc<Self>, state: &CeState) {
+    fn rebuild(self: &Rc<Self>, state: &CeState, shape: Shape) {
         for row in self.rows.borrow_mut().drain(..) {
             self.group.remove(&row);
         }
@@ -165,7 +187,7 @@ impl Panel {
             self.group.add(row);
         }
         *self.rows.borrow_mut() = rows;
-        *self.shape.borrow_mut() = state.shape();
+        *self.shape.borrow_mut() = shape;
     }
 
     fn row(self: &Rc<Self>, state: &CeState, record: &CeRecord) -> gtk::Widget {
@@ -325,7 +347,7 @@ impl Panel {
     }
 
     fn send(self: &Rc<Self>, id: u32, command: Command) {
-        if self.updating.get() {
+        if self.updating.get() || !self.open.get() || !self.group.is_sensitive() {
             return;
         }
         let (entry, panel) = (self.entry.clone(), Rc::clone(self));
@@ -336,6 +358,9 @@ impl Panel {
                 Ok(seq) => {
                     panel.pending.borrow_mut().sent(id, seq, Instant::now());
                     panel.sent.borrow_mut().insert(seq, name);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotConnected => {
+                    ui.toast(&tr!("cheatsDisconnected"), 4);
                 }
                 Err(e) => ui.toast(&e.to_string(), 4),
             },

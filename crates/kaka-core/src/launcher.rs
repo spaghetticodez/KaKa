@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::os::unix::process::ExitStatusExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -512,9 +512,27 @@ fn terminate(pid: i32) -> bool {
 
 /// The last lines of the trainer's own output (KaKa's `# ` lines excluded).
 fn output_tail(log: &Path) -> String {
-    let text = fs::read_to_string(log).unwrap_or_default();
-    let lines: Vec<&str> = text.lines().filter(|l| !l.starts_with("# ")).collect();
-    lines[lines.len().saturating_sub(OUTPUT_TAIL_LINES)..].join("\n")
+    // A crash can leave a huge log, a single long line, or non-UTF-8 bytes.
+    // Bound the read even if another process continues writing to the log.
+    const LIMIT: u64 = 64 * 1024;
+    let mut bytes = Vec::new();
+    let read = File::open(log).and_then(|mut file| {
+        let start = file.metadata()?.len().saturating_sub(LIMIT);
+        file.seek(SeekFrom::Start(start))?;
+        file.take(LIMIT).read_to_end(&mut bytes)
+    });
+    if read.is_err() {
+        return String::new();
+    }
+    let text = String::from_utf8_lossy(&bytes);
+    let mut lines: Vec<_> = text
+        .lines()
+        .rev()
+        .filter(|l| !l.starts_with("# "))
+        .take(OUTPUT_TAIL_LINES)
+        .collect();
+    lines.reverse();
+    lines.join("\n")
 }
 
 /// Runs of characters outside `[A-Za-z0-9._-]` become `_`; at most 40 characters.
@@ -613,6 +631,17 @@ mod tests {
             tmp.path().join("notes.txt").exists(),
             "only .log files are rotated"
         );
+    }
+
+    #[test]
+    fn output_tail_limits_large_lines_and_survives_non_utf8() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log = tmp.path().join("x.log");
+        fs::write(&log, format!("{}end", "x".repeat(128 * 1024))).unwrap();
+        let tail = output_tail(&log);
+        assert!(tail.len() <= 64 * 1024 && tail.ends_with("end"));
+        fs::write(&log, b"# header\r\nproblem \xff\r\nlast line\n# exit\n").unwrap();
+        assert_eq!(output_tail(&log), "problem \u{fffd}\nlast line");
     }
 
     #[test]

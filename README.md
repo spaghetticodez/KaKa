@@ -84,6 +84,11 @@ A Flatpak is not planned: its sandbox cannot see or join the running game's proc
 | Library and settings | `$XDG_DATA_HOME/io.github.spaghetticodez.kaka/` (`~/.local/share/...`) |
 | Launch logs (last 20) | `$XDG_STATE_HOME/kaka/logs/` (`~/.local/state/...`) |
 
+If KaKa cannot read `library.json` or `config.json`, it disables saving to the affected file for
+that session. Check the file and its permissions, then restart KaKa. Malformed JSON is moved to
+`<filename>.corrupt-<timestamp>` in the same folder before KaKa starts with defaults. If that move
+fails, saving stays disabled and the original is left in place.
+
 On first start, custom trainers from an existing LaLa install (`~/.cache/com.aironheart.lala/config`)
 are imported once. LaLa online-catalogue entries are skipped. The LaLa files are not modified.
 

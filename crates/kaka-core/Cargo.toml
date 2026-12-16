@@ -10,8 +10,6 @@ repository.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-rustix.workspace = true
+rustix = { workspace = true, features = ["fs"] }
 roxmltree.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true

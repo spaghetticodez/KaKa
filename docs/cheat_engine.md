@@ -45,9 +45,11 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
      freeze the value,
    - values with a list of choices become a dropdown.
 
-   The header says which process Cheat Engine is attached to. If a switch fails (for example after
-   a game update), KaKa shows Cheat Engine's reason and the switch goes back off. Some entries are
-   actions that switch themselves off again right after they ran; that is not an error.
+   The header says which process Cheat Engine is attached to. If the companion stops sending updates,
+   KaKa pauses the controls until fresh data arrives. Actions you try while disconnected are not queued.
+   If a switch fails (for example after a game update), KaKa shows Cheat Engine's reason and the
+   switch goes back off. Some entries are actions that switch themselves off again right after they
+   run; that is not an error.
 5. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
 
 **Direct mode.** Switch off **KaKa cheat panel** in the entry to give Cheat Engine only your table,

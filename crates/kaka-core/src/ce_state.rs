@@ -54,7 +54,7 @@ pub struct CeState {
 }
 
 /// What a panel row depends on: when it changes, the rows are rebuilt.
-pub type Shape = Vec<(u32, Option<u32>, RecordKind, String, usize)>;
+pub type Shape = Vec<(u32, Option<u32>, RecordKind, String, Vec<(String, String)>)>;
 
 impl CeState {
     /// Records directly under `parent` (`None`: top level), in table order.
@@ -72,7 +72,7 @@ impl CeState {
                     r.parent,
                     r.kind,
                     r.description.clone(),
-                    r.options.len(),
+                    r.options.clone(),
                 )
             })
             .collect()
@@ -199,6 +199,14 @@ pub fn send(dir: &Path, command: &Command) -> io::Result<u64> {
     let line = command
         .to_line(seq)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "tab or line break in value"))?;
+    // Recheck on the worker, not just at the panel's last refresh. Never queue
+    // actions for a missing or stale companion to pick up on reconnection.
+    if read_state(dir).is_none() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotConnected,
+            "Cheat Engine companion unavailable",
+        ));
+    }
     let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
     // One write per line: the companion only reads complete lines.
     file.write_all(line.as_bytes())?;
@@ -238,6 +246,15 @@ err\t2\tno entry 99\nEND\n";
         assert_eq!(s.shape(), changed.shape());
         let renamed = parse_state(&SAMPLE.replace("\tGold\n", "\tGems\n")).unwrap();
         assert_ne!(s.shape(), renamed.shape(), "a new name needs a new row");
+    }
+
+    #[test]
+    fn shape_tracks_changed_dropdown_labels_and_values_even_at_the_same_length() {
+        let original = parse_state(SAMPLE).unwrap().shape();
+        for replacement in ["9999\tMany", "42\tRich"] {
+            let next = parse_state(&SAMPLE.replace("9999\tRich", replacement)).unwrap();
+            assert_ne!(original, next.shape());
+        }
     }
 
     #[test]
@@ -309,6 +326,7 @@ err\t2\tno entry 99\nEND\n";
     fn commands_continue_the_sequence_and_refuse_line_breaks() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
+        fs::write(dir.join("state.tsv"), SAMPLE).unwrap();
         assert_eq!(send(dir, &Command::On(1)).unwrap(), 1);
         assert_eq!(send(dir, &Command::Set(2, "250".into())).unwrap(), 2);
         assert_eq!(

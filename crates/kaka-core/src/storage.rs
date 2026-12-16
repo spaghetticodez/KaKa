@@ -8,10 +8,11 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::UNIX_EPOCH;
 
+use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde_json::Value;
+use tempfile::NamedTempFile;
 
 use crate::model::{AppConfig, TrainerEntry, library_from_json, library_to_json};
 
@@ -33,14 +34,26 @@ pub fn home_dir() -> PathBuf {
         .unwrap_or_default()
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Access {
+    #[default]
+    Unread,
+    Writable,
+    Blocked,
+}
+
+/// Files for which loading failed and saving would risk data loss.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Protection {
+    pub library: bool,
+    pub config: bool,
+}
+
 pub struct LocalStorage {
     data_dir: PathBuf,
     legacy_dir: PathBuf,
-    write_lock: Mutex<()>,
-    /// Writes are ignored until the corresponding file was read, so a failed or
-    /// pending load can never overwrite saved data with an empty state.
-    library_loaded: AtomicBool,
-    config_loaded: AtomicBool,
+    library: Mutex<Access>,
+    config: Mutex<Access>,
 }
 
 impl LocalStorage {
@@ -48,9 +61,8 @@ impl LocalStorage {
         Self {
             data_dir: data_dir.into(),
             legacy_dir: legacy_dir.into(),
-            write_lock: Mutex::new(()),
-            library_loaded: AtomicBool::new(false),
-            config_loaded: AtomicBool::new(false),
+            library: Mutex::default(),
+            config: Mutex::default(),
         }
     }
 
@@ -73,107 +85,122 @@ impl LocalStorage {
         Ok(&self.data_dir)
     }
 
-    fn own_file(&self, name: &str) -> PathBuf {
-        self.data_dir.join(name)
+    pub fn protection(&self) -> Protection {
+        let blocked = |access: &Mutex<Access>| {
+            *access.lock().unwrap_or_else(|p| p.into_inner()) == Access::Blocked
+        };
+        Protection {
+            library: blocked(&self.library),
+            config: blocked(&self.config),
+        }
     }
 
     pub fn read_library(&self) -> Vec<TrainerEntry> {
-        let _ = self.dir();
-        let file = self.own_file(LIBRARY_FILE_NAME);
-        if file.exists() {
-            let entries = read_json(&file, library_from_json, true).unwrap_or_default();
-            self.library_loaded.store(true, Ordering::SeqCst);
-            return entries;
-        }
-        let legacy = self.legacy_dir.join(LIBRARY_FILE_NAME);
-        let imported = if legacy.exists() {
-            read_json(&legacy, library_from_json, false).unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        self.library_loaded.store(true, Ordering::SeqCst);
-        if !imported.is_empty()
-            && let Err(e) = self.write_library(&imported)
+        let (entries, imported) = self.load(&self.library, LIBRARY_FILE_NAME, library_from_json);
+        if imported
+            && !entries.is_empty()
+            && let Err(e) = self.write_library(&entries)
         {
             eprintln!("Could not save the imported LaLa library: {e}");
         }
-        imported
+        entries
     }
 
     pub fn write_library(&self, entries: &[TrainerEntry]) -> io::Result<()> {
-        if !self.library_loaded.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let file = self.dir()?.join(LIBRARY_FILE_NAME);
-        self.atomic_write(&file, &library_to_json(entries))
+        self.atomic_write(&self.library, LIBRARY_FILE_NAME, &library_to_json(entries))
     }
 
     pub fn read_config(&self) -> AppConfig {
-        let _ = self.dir();
-        let own = self.own_file(CONFIG_FILE_NAME);
-        let own_exists = own.exists();
-        let source = if own_exists {
-            own
-        } else {
-            self.legacy_dir.join(CONFIG_FILE_NAME)
-        };
-        let config = if source.exists() {
-            read_json(&source, AppConfig::from_json, own_exists)
-        } else {
-            None
-        };
-        self.config_loaded.store(true, Ordering::SeqCst);
-        config.unwrap_or_default()
+        self.load(&self.config, CONFIG_FILE_NAME, AppConfig::from_json)
+            .0
     }
 
     pub fn write_config(&self, config: &AppConfig) -> io::Result<()> {
-        if !self.config_loaded.load(Ordering::SeqCst) {
-            return Ok(());
-        }
-        let file = self.dir()?.join(CONFIG_FILE_NAME);
-        self.atomic_write(&file, &config.to_json())
+        self.atomic_write(&self.config, CONFIG_FILE_NAME, &config.to_json())
     }
 
-    fn atomic_write(&self, file: &Path, content: &str) -> io::Result<()> {
-        let _guard = self
-            .write_lock
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let mut tmp_name = file.as_os_str().to_owned();
-        tmp_name.push(".tmp");
-        let tmp = PathBuf::from(tmp_name);
-        let mut f = fs::File::create(&tmp)?;
-        f.write_all(content.as_bytes())?;
-        f.sync_all()?;
-        drop(f);
-        fs::rename(&tmp, file)
+    /// Only confirmed absence permits legacy import. A read or quarantine error
+    /// keeps the original in place and blocks this file's saves, including quit.
+    fn load<T: Default>(
+        &self,
+        access: &Mutex<Access>,
+        name: &str,
+        parse: impl Fn(&Value) -> Option<T>,
+    ) -> (T, bool) {
+        let mut access = access.lock().unwrap_or_else(|p| p.into_inner());
+        *access = Access::Blocked;
+        let result = self.dir().and_then(|dir| {
+            let file = dir.join(name);
+            match fs::symlink_metadata(&file) {
+                Ok(_) => read_json(&file, parse, true).map(|value| (value, false)),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                    let legacy = self.legacy_dir.join(name);
+                    if legacy.try_exists()? {
+                        read_json(&legacy, parse, false).map(|value| (value, true))
+                    } else {
+                        Ok((T::default(), false))
+                    }
+                }
+                Err(e) => Err(e),
+            }
+        });
+        match result {
+            Ok(value) => {
+                *access = Access::Writable;
+                value
+            }
+            Err(e) => {
+                eprintln!("Could not load {name}; saving disabled: {e}");
+                (T::default(), false)
+            }
+        }
+    }
+
+    fn atomic_write(&self, access: &Mutex<Access>, name: &str, content: &str) -> io::Result<()> {
+        let guard = access.lock().unwrap_or_else(|p| p.into_inner());
+        match *guard {
+            Access::Unread => return Ok(()),
+            Access::Blocked => {
+                return Err(io::Error::other(format!(
+                    "{name}: load failed; saving disabled"
+                )));
+            }
+            Access::Writable => {}
+        }
+        let dir = self.dir()?;
+        let mut tmp = NamedTempFile::new_in(dir)?;
+        tmp.write_all(content.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(dir.join(name))?;
+        Ok(())
     }
 }
 
-/// Parses `file`; on unreadable or corrupt content the file is renamed aside
-/// (when `quarantine`) so the next save does not destroy it.
-fn read_json<T>(file: &Path, parse: impl Fn(&Value) -> Option<T>, quarantine: bool) -> Option<T> {
-    let parsed = fs::read_to_string(file)
-        .map_err(|e| e.to_string())
-        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|e| e.to_string()))
-        .and_then(|json| parse(&json).ok_or_else(|| "unexpected JSON structure".to_owned()));
-    match parsed {
-        Ok(value) => Some(value),
-        Err(e) => {
-            eprintln!("Could not read {}: {e}", file.display());
-            if quarantine {
-                let millis = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_millis())
-                    .unwrap_or_default();
-                let mut aside = file.as_os_str().to_owned();
-                aside.push(format!(".corrupt-{millis}"));
-                // If this fails, the file stays in place and the next save replaces it.
-                let _ = fs::rename(file, aside);
-            }
-            None
-        }
+/// Only malformed content is quarantined, never a filesystem error or a legacy file.
+fn read_json<T: Default>(
+    file: &Path,
+    parse: impl Fn(&Value) -> Option<T>,
+    own: bool,
+) -> io::Result<T> {
+    let bytes = fs::read(file)?;
+    if let Some(value) = serde_json::from_slice(&bytes)
+        .ok()
+        .and_then(|json| parse(&json))
+    {
+        return Ok(value);
     }
+    if own {
+        let modified = fs::metadata(file)?.modified()?;
+        let millis = modified
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis();
+        let mut aside = file.as_os_str().to_owned();
+        aside.push(format!(".corrupt-{millis}"));
+        renameat_with(CWD, file, CWD, Path::new(&aside), RenameFlags::NOREPLACE)?;
+        eprintln!("Moved corrupt file to {}", Path::new(&aside).display());
+    }
+    Ok(T::default())
 }
 
 #[cfg(test)]
@@ -265,6 +292,62 @@ mod tests {
         s.write_library(&[entry]).unwrap();
         assert_eq!(storage(&d).read_library()[0].name, "A");
         assert!(!names(&d.data).contains(&"library.json.tmp".to_owned()));
+    }
+
+    #[test]
+    fn quarantine_collision_preserves_both_files_and_blocks_saves() {
+        let d = dirs();
+        fs::create_dir_all(&d.data).unwrap();
+        for name in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
+            let file = d.data.join(name);
+            fs::write(&file, "{broken").unwrap();
+            fs::File::open(file)
+                .unwrap()
+                .set_modified(UNIX_EPOCH)
+                .unwrap();
+            fs::write(d.data.join(format!("{name}.corrupt-0")), "previous").unwrap();
+        }
+        let s = storage(&d);
+        s.read_library();
+        s.read_config();
+        assert!(s.write_library(&[]).is_err());
+        assert!(s.write_config(&AppConfig::default()).is_err());
+        for name in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
+            assert_eq!(fs::read(d.data.join(name)).unwrap(), b"{broken");
+            assert_eq!(
+                fs::read(d.data.join(format!("{name}.corrupt-0"))).unwrap(),
+                b"previous"
+            );
+        }
+    }
+
+    #[test]
+    fn a_stale_temp_link_cannot_overwrite_a_protected_file() {
+        let d = dirs();
+        fs::create_dir_all(d.data.join(LIBRARY_FILE_NAME)).unwrap();
+        let original = d.data.join(LIBRARY_FILE_NAME).join("original");
+        fs::write(&original, "keep").unwrap();
+        std::os::unix::fs::symlink(&original, d.data.join("config.json.tmp")).unwrap();
+        let s = storage(&d);
+        s.read_config();
+        s.write_config(&AppConfig::default()).unwrap();
+        assert_eq!(fs::read(&original).unwrap(), b"keep");
+        assert!(!d.data.join(CONFIG_FILE_NAME).is_symlink());
+    }
+
+    #[test]
+    fn io_errors_are_not_quarantined_or_overwritten() {
+        let d = dirs();
+        fs::create_dir_all(d.data.join(LIBRARY_FILE_NAME)).unwrap();
+        fs::create_dir(d.data.join(CONFIG_FILE_NAME)).unwrap();
+        let s = storage(&d);
+        s.read_library();
+        s.read_config();
+        assert!(s.write_library(&[]).is_err());
+        assert!(s.write_config(&AppConfig::default()).is_err());
+        for name in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
+            assert!(d.data.join(name).is_dir());
+        }
     }
 
     #[test]

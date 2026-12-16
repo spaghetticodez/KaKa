@@ -21,11 +21,14 @@ use crate::language::LANGUAGE_OPTIONS;
 use crate::launcher::{EventHandler, LaunchError, LaunchPlan, Launcher};
 use crate::model::{AppConfig, TrainerEntry};
 use crate::proton::{ProcessInfo, detect_running_games, prefix_in_use, scan_processes};
-use crate::storage::LocalStorage;
+use crate::storage::{LocalStorage, Protection};
 use crate::trainer_data::{CleanupError, TrainerDataCleanup};
 
 /// Persistence of the library and settings.
 pub trait Store: Send + Sync {
+    fn protection(&self) -> Protection {
+        Protection::default()
+    }
     fn read_library(&self) -> Vec<TrainerEntry>;
     fn write_library(&self, entries: &[TrainerEntry]) -> io::Result<()>;
     fn read_config(&self) -> AppConfig;
@@ -33,6 +36,9 @@ pub trait Store: Send + Sync {
 }
 
 impl Store for LocalStorage {
+    fn protection(&self) -> Protection {
+        LocalStorage::protection(self)
+    }
     fn read_library(&self) -> Vec<TrainerEntry> {
         LocalStorage::read_library(self)
     }
@@ -264,6 +270,10 @@ impl Library {
     /// event, so the UI re-checks them with [`Self::rescan`] only while this is true.
     pub fn needs_orphan_poll(&self) -> bool {
         !self.state().orphans.is_empty()
+    }
+
+    pub fn protection(&self) -> Protection {
+        self.store.protection()
     }
 
     pub fn load(&self) {
@@ -669,6 +679,33 @@ mod tests {
     }
 
     #[test]
+    fn commands_require_fresh_complete_state_and_never_replay_on_recovery() {
+        let f = fixture();
+        let tmp = tempfile::tempdir().unwrap();
+        *lock(&f.backend.companion_root) = tmp.path().to_path_buf();
+        let entry = trainer("a");
+        let dir = tmp.path().join("a");
+        fs::create_dir(&dir).unwrap();
+        let state = dir.join("state.tsv");
+        let commands = dir.join("commands.tsv");
+        let complete = "KAKA-CE 1\nattached\t7\tG.exe\nack\t0\nEND\n";
+        let send = || f.library.send_cheat(&entry, &Command::On(5));
+        assert!(send().is_err());
+        fs::write(&state, "KAKA-CE 1\n").unwrap();
+        assert!(send().is_err());
+        fs::write(&state, complete).unwrap();
+        fs::File::open(&state)
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH)
+            .unwrap();
+        assert!(send().is_err());
+        assert!(!commands.exists());
+        fs::write(state, complete).unwrap();
+        assert_eq!(send().unwrap(), 1);
+        assert_eq!(fs::read(commands).unwrap(), b"1\ton\t5\n");
+    }
+
+    #[test]
     fn cheats_go_through_the_companion_folder() {
         let f = fixture();
         let tmp = tempfile::tempdir().unwrap();
@@ -726,6 +763,66 @@ mod tests {
             n.fetch_add(1, Ordering::SeqCst);
         })));
         notified
+    }
+
+    #[test]
+    fn unreadable_files_survive_edits_and_shutdown_without_importing_legacy_data() {
+        use crate::storage::{CONFIG_FILE_NAME, LIBRARY_FILE_NAME};
+        use std::os::unix::fs::symlink;
+
+        for blocked in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
+            let tmp = tempfile::tempdir().unwrap();
+            let data = tmp.path().join("data");
+            let legacy = tmp.path().join("legacy");
+            fs::create_dir(&data).unwrap();
+            fs::create_dir(&legacy).unwrap();
+            fs::write(
+                legacy.join(CONFIG_FILE_NAME),
+                r#"{"custom_steam_path":"/old"}"#,
+            )
+            .unwrap();
+            fs::write(
+                legacy.join(LIBRARY_FILE_NAME),
+                r#"[{"name":"old","trainer_path":"old.exe"}]"#,
+            )
+            .unwrap();
+            let path = data.join(blocked);
+            // A dangling symlink is an existing entry, not a missing file.
+            symlink("offline", &path).unwrap();
+            let library = Library::new(
+                Arc::new(LocalStorage::new(&data, legacy)),
+                Arc::new(FakeBackend::default()),
+                Arc::new(CountingScan::default()),
+            );
+            library.load();
+            assert_eq!(library.protection().library, blocked == LIBRARY_FILE_NAME);
+            assert_eq!(library.protection().config, blocked == CONFIG_FILE_NAME);
+            if blocked == LIBRARY_FILE_NAME {
+                assert!(library.trainers().is_empty());
+            } else {
+                assert!(library.steam_path().is_empty());
+            }
+            assert_eq!(
+                library.add(trainer("new")).is_err(),
+                blocked == LIBRARY_FILE_NAME
+            );
+            assert_eq!(
+                library.set_steam_path("/new").is_err(),
+                blocked == CONFIG_FILE_NAME
+            );
+            library.shutdown();
+            assert_eq!(fs::read_link(path).unwrap(), Path::new("offline"));
+            let other = if blocked == LIBRARY_FILE_NAME {
+                CONFIG_FILE_NAME
+            } else {
+                LIBRARY_FILE_NAME
+            };
+            assert!(
+                fs::read_to_string(data.join(other))
+                    .unwrap()
+                    .contains("new")
+            );
+        }
     }
 
     #[test]

@@ -2,6 +2,7 @@
 
 title = KaKa 启动器
 launch = 启动
+storageBlocked = 无法加载 { $files }。已禁止写入这些文件。请检查文件和权限，然后重新启动 KaKa。
 libraryEmpty =
     还没有修改器。
     点击 + 为你的游戏添加修改器 (.exe)。
@@ -110,6 +111,7 @@ tableCompanion = KaKa 作弊面板
 tableCompanionHelp = 让 Cheat Engine 自动附加到游戏，并可在 KaKa 中开关表中的作弊项。每次启动时 Cheat Engine 会询问是否运行 KaKa 的伴随脚本。
 cheats = 作弊
 cheatsWaiting = 正在等待 Cheat Engine。当它询问是否运行 Lua 脚本时，请允许以“KAKA =”开头的那个：那是 KaKa 的伴随脚本。
+cheatsDisconnected = 与 Cheat Engine 的连接已断开。重新连接前，控件将保持禁用状态。
 cheatsNotAttached = Cheat Engine 未附加到游戏。请在 Cheat Engine 中选择游戏进程。
 attachedTo = 已附加到 { $process }
 freeze = 锁定

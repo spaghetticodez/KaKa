@@ -18,7 +18,7 @@ use crate::ce_state::{CeState, Command, read_state, send};
 use crate::cheat_table::is_cheat_engine;
 use crate::game_info::{GameSuggestion, suggestion_for};
 use crate::language::LANGUAGE_OPTIONS;
-use crate::launcher::{EventHandler, LaunchError, LaunchPlan, Launcher};
+use crate::launcher::{EventHandler, LaunchError, LaunchPlan, Launcher, Setup};
 use crate::model::{AppConfig, TrainerEntry};
 use crate::proton::{ProcessInfo, detect_running_games, prefix_in_use, scan_processes};
 use crate::storage::{LocalStorage, Protection};
@@ -377,6 +377,24 @@ impl Library {
         self.state().cheat_engine = path.to_owned();
         self.notifier.notify();
         self.save_config()
+    }
+
+    /// Read-only preflight on a worker thread. Unlike rescan(), this snapshot
+    /// must not update orphan tracking, library order or saved prefix paths.
+    pub fn check_setup(&self, entry: &TrainerEntry) -> Result<Setup, LaunchError> {
+        let processes = self.processes.scan();
+        if self.backend.live_ids().contains(&entry.id)
+            || self
+                .backend
+                .running_ids(std::slice::from_ref(entry), &processes)
+                .contains(&entry.id)
+            || self.state().launching.contains(&entry.id)
+        {
+            return Err(LaunchError::AlreadyRunning {
+                name: entry.name.clone(),
+            });
+        }
+        Launcher::resolve_setup(entry, &processes, || self.backend.steam_root())
     }
 
     /// Moves `entry` to the front and launches it. A trainer that is already
@@ -982,6 +1000,20 @@ mod tests {
                 name: "Game a".into()
             })
         );
+        assert!(lock(&f.backend.launched).is_empty());
+    }
+
+    #[test]
+    fn setup_checks_detect_running_trainers_without_changing_library_state() {
+        let f = fixture();
+        let entry = trainer("b");
+        lock(&f.backend.orphan_procs).insert(entry.id.clone());
+        assert_eq!(
+            f.library.check_setup(&entry),
+            Err(LaunchError::AlreadyRunning { name: entry.name })
+        );
+        assert!(!f.library.needs_orphan_poll());
+        assert_eq!(f.store.library_writes.load(Ordering::SeqCst), 0);
         assert!(lock(&f.backend.launched).is_empty());
     }
 

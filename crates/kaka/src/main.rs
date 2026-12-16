@@ -49,6 +49,7 @@ fn main() -> glib::ExitCode {
         }
     });
     app.set_accels_for_action("win.add", &["<Ctrl>n"]);
+    app.set_accels_for_action("win.find", &["<Ctrl>f"]);
     app.set_accels_for_action("window.close", &["<Ctrl>q", "<Ctrl>w"]);
     app.run()
 }

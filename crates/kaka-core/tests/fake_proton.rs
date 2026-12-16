@@ -162,6 +162,47 @@ fn resolves_the_running_game_prefix_and_the_proton_build_from_config_info() {
 }
 
 #[test]
+fn setup_is_read_only_and_launch_checks_the_prefix_again() {
+    use kaka_core::library::{Library, ProcScan};
+    use kaka_core::storage::{LIBRARY_FILE_NAME, LocalStorage};
+
+    let f = fixture();
+    let root = f.tmp.path();
+    let store = Arc::new(LocalStorage::new(root.join("data"), root.join("legacy")));
+    let launcher = Arc::new(Launcher::new(root.join("logs"), Duration::ZERO));
+    let library = Library::new(store.clone(), launcher.clone(), Arc::new(ProcScan));
+    library.load();
+    let mut entry = f.entry("Trainer.exe", Some(FAKE_APP_ID));
+    let table = f.trainers.join("Test.CT");
+    fs::write(&table, "<CheatTable/>").unwrap();
+    entry.table_path = table.to_string_lossy().into_owned();
+    library.add(entry.clone()).unwrap();
+    library.add(f.entry("Console.exe", None)).unwrap();
+    let before = library.trainers();
+    let file = store.data_dir().join(LIBRARY_FILE_NAME);
+    let saved = fs::read(&file).unwrap();
+    let setup = library.check_setup(&entry).unwrap();
+    assert_eq!(setup.game, format!("FakeGame.exe (AppID {FAKE_APP_ID})"));
+    assert_eq!(setup.plan.compat_data_path, f.prefix);
+    assert_eq!(
+        Path::new(&setup.plan.proton_script),
+        f.proton_dir.join("proton")
+    );
+    assert_eq!(library.trainers(), before);
+    assert_eq!(fs::read(file).unwrap(), saved);
+    assert!(!launcher.log_dir().exists());
+    assert!(!launcher.companion_dir(&entry.id).exists());
+    assert!(launcher.live_ids().is_empty());
+    assert!(!f.proton_dir.join("record-Trainer.exe.txt").exists());
+
+    fs::remove_file(Path::new(&f.prefix).join("version")).unwrap();
+    assert_eq!(library.check_setup(&entry), Err(LaunchError::GameStarting));
+    assert_eq!(library.launch(&entry), Err(LaunchError::GameStarting));
+    assert!(!launcher.log_dir().exists());
+    assert!(!launcher.companion_dir(&entry.id).exists());
+}
+
+#[test]
 fn refuses_while_the_game_is_still_setting_up_its_prefix() {
     let f = fixture();
     fs::remove_file(Path::new(&f.prefix).join("version")).unwrap();
@@ -339,11 +380,24 @@ fn missing_trainer_file_fails_clearly_a_bound_game_that_is_not_running_is_never_
         Err(LaunchError::TrainerNotFound { .. })
     ));
     // Starting a trainer before the game would make Steam's waitforexitandrun hang the game.
+    let bound = f.entry("Trainer.exe", Some(1));
     assert_eq!(
-        f.launcher
-            .resolve_plan(&f.entry("Trainer.exe", Some(1)), &scan_processes()),
+        f.launcher.resolve_plan(&bound, &[]),
         Err(LaunchError::GameNotRunning)
     );
+    let game: Vec<_> = scan_processes()
+        .into_iter()
+        .filter(|p| p.pid == f.game.id() as i32)
+        .collect();
+    let mismatch = f.launcher.resolve_plan(&bound, &game).unwrap_err();
+    assert_eq!(
+        mismatch,
+        LaunchError::WrongGame {
+            expected: 1,
+            games: vec![format!("FakeGame.exe (AppID {FAKE_APP_ID})")],
+        }
+    );
+    assert!(!f.launcher.log_dir().exists());
 }
 
 #[test]

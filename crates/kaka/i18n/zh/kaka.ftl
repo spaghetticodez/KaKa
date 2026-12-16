@@ -50,6 +50,23 @@ gameNotRunning =
     未找到正在运行的 Proton 游戏。
 
     请先启动游戏（Steam、Heroic、Lutris 或其他 Proton 启动器），再启动修改器。
+searchLibrary = 游戏名称或 AppID
+noMatches = 未找到匹配的修改器
+checkSetup = 检查配置
+setupReady =
+    游戏：{ $game }
+    前缀：{ $prefix }
+    Proton：{ $proton }
+
+    已找到启动所需的文件，未启动任何程序。此检查无法确认游戏版本兼容性。
+setupBlocked = 配置需要调整
+wrongGame =
+    AppID 为 { $expected } 的游戏未运行。
+
+    已检测到：
+    { $games }
+
+    请启动目标游戏，或在“编辑”中检查 Steam AppID。
 multipleGamesRunning =
     有多个 Proton 游戏正在运行：
 

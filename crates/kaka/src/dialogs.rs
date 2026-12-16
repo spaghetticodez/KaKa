@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use adw::prelude::*;
 use gtk::gio;
-use kaka_core::launcher::LaunchError;
+use kaka_core::launcher::{LaunchError, Setup};
 
 use crate::tr;
 use crate::ui::Ui;
@@ -59,13 +59,17 @@ pub fn launch_error_text(error: &LaunchError) -> String {
         }
         LaunchError::TableNotFound { path } => tr!("tableNotFound", tablePath = path.as_str()),
         LaunchError::GameNotRunning => tr!("gameNotRunning"),
-        LaunchError::MultipleGames { games } => {
+        LaunchError::WrongGame { games, .. } | LaunchError::MultipleGames { games } => {
             let list = games
                 .iter()
                 .map(|g| format!("• {g}"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            tr!("multipleGamesRunning", games = list)
+            if let LaunchError::WrongGame { expected, .. } = error {
+                tr!("wrongGame", expected = expected.to_string(), games = list)
+            } else {
+                tr!("multipleGamesRunning", games = list)
+            }
         }
         LaunchError::ProtonNotFound { prefix } => {
             tr!("protonPathNotFound", prefix = prefix.as_str())
@@ -86,6 +90,28 @@ pub fn launch_error_text(error: &LaunchError) -> String {
         LaunchError::AlreadyRunning { name } => tr!("trainerAlreadyRunning", name = name.as_str()),
         LaunchError::Spawn { message, .. } => message.clone(),
     }
+}
+
+/// A snapshot only: never launch from this dialog or reuse the resolved plan.
+pub fn setup(ui: &Rc<Ui>, name: &str, result: Result<Setup, LaunchError>) {
+    let (heading, details) = match result {
+        Ok(setup) => (
+            tr!("checkSetup"),
+            tr!(
+                "setupReady",
+                game = setup.game,
+                prefix = setup.plan.compat_data_path,
+                proton = setup.plan.proton_script,
+            ),
+        ),
+        Err(error) => (tr!("setupBlocked"), launch_error_text(&error)),
+    };
+    let dialog = adw::AlertDialog::new(Some(&heading), None);
+    dialog.set_extra_child(Some(&selectable(&format!("{name}\n\n{details}"))));
+    dialog.add_response("ok", &response_label(&tr!("ok")));
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("ok");
+    dialog.present(Some(&ui.window));
 }
 
 /// Why the launch failed, with "Open log" when there is a log.
@@ -136,6 +162,13 @@ mod tests {
                 "/t/x.CT",
             ),
             (LaunchError::GameNotRunning, "Start the game first"),
+            (
+                LaunchError::WrongGame {
+                    expected: 3123456789,
+                    games: vec!["Other.exe (AppID 42)".into()],
+                },
+                "AppID 3123456789 is not running.\n\nDetected:\n• Other.exe (AppID 42)",
+            ),
             (
                 LaunchError::MultipleGames {
                     games: vec!["a.exe (AppID 1)".into(), "b.exe".into()],

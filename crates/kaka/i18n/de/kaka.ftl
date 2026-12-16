@@ -50,6 +50,23 @@ gameNotRunning =
     Kein laufendes Proton-Spiel gefunden.
 
     Starte zuerst das Spiel (Steam, Heroic, Lutris oder ein anderer Proton-Launcher) und dann den Trainer.
+searchLibrary = Spielname oder AppID
+noMatches = Keine passenden Trainer
+checkSetup = Einrichtung prüfen
+setupReady =
+    Spiel: { $game }
+    Präfix: { $prefix }
+    Proton: { $proton }
+
+    Startdateien gefunden. Es wurde nichts gestartet. Die Kompatibilität mit der Spielversion lässt sich so nicht prüfen.
+setupBlocked = Einrichtung überprüfen
+wrongGame =
+    Das Spiel mit der AppID { $expected } läuft nicht.
+
+    Erkannt:
+    { $games }
+
+    Starte das gewünschte Spiel oder prüfe die Steam-AppID unter „Bearbeiten“.
 multipleGamesRunning =
     Mehrere Proton-Spiele laufen:
 

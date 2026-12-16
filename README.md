@@ -27,6 +27,15 @@ settings carry over unchanged.
    - writes a log to `~/.local/state/kaka/logs/` and shows the error output if the trainer exits immediately.
 4. A running trainer shows a **Running** badge; **Stop** ends it (only that trainer — the game keeps running).
 
+**Find a trainer** — press **Ctrl+F** to search by game name or part of a Steam AppID. Press
+**Esc** in the search field to clear the filter. **EXE** marks standalone trainers and **CT** marks
+Cheat Engine tables. Filtering does not change library order.
+
+**Check setup** — choose **⋮ → Check setup** on a card to see the running game, prefix and Proton
+script, or the first problem to fix. This does not start anything, generate a companion, write a log
+or reorder the library. It cannot verify that a trainer is safe or matches your game version.
+Launch checks the current state again.
+
 **Steam AppID (optional, per trainer)** — only needed when several Proton games run at once; KaKa then
 picks the game with that AppID. See [how to find the AppID](docs/how_to_get_appid.md).
 

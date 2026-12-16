@@ -24,7 +24,7 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 /// One trainer card in the grid.
 struct Card {
     id: String,
-    root: gtk::Box,
+    root: gtk::FlowBoxChild,
     badge: gtk::Box,
     button: gtk::Button,
 }
@@ -34,6 +34,8 @@ pub struct Ui {
     pub window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     title: adw::WindowTitle,
+    search: gtk::SearchEntry,
+    no_matches: adw::StatusPage,
     storage_warning: adw::Banner,
     add_button: gtk::Button,
     settings_button: gtk::Button,
@@ -60,6 +62,23 @@ fn icon_button(icon: &str) -> gtk::Button {
     gtk::Button::builder().icon_name(icon).build()
 }
 
+fn entry_badge(entry: &TrainerEntry) -> &'static str {
+    if entry.table_path.is_empty() {
+        "EXE"
+    } else {
+        "CT"
+    }
+}
+
+fn matches_search(entry: &TrainerEntry, query: &str) -> bool {
+    let query = query.trim();
+    query.is_empty()
+        || glib::casefold(&entry.name).contains(glib::casefold(query).as_str())
+        || entry
+            .steam_app_id
+            .is_some_and(|id| id.to_string().contains(query))
+}
+
 impl Ui {
     pub fn build(app: &adw::Application) {
         let library = Arc::new(Library::from_env());
@@ -72,6 +91,10 @@ impl Ui {
         let title = adw::WindowTitle::new("", "");
         header.set_title_widget(Some(&title));
         header.pack_start(&logo);
+        let search = gtk::SearchEntry::new();
+        search.set_width_chars(18);
+        search.set_valign(gtk::Align::Center);
+        header.pack_start(&search);
         let (add_button, settings_button, quit_button) = (
             icon_button("list-add-symbolic"),
             icon_button("emblem-system-symbolic"),
@@ -99,7 +122,11 @@ impl Ui {
         let empty = adw::StatusPage::builder()
             .icon_name("list-add-symbolic")
             .build();
+        let no_matches = adw::StatusPage::builder()
+            .icon_name("system-search-symbolic")
+            .build();
         let stack = gtk::Stack::new();
+        stack.add_named(&no_matches, Some("no-matches"));
         stack.add_named(&empty, Some("empty"));
         stack.add_named(&scroller, Some("grid"));
 
@@ -122,6 +149,8 @@ impl Ui {
             window,
             toasts,
             title,
+            search,
+            no_matches,
             storage_warning,
             add_button,
             settings_button,
@@ -179,8 +208,25 @@ impl Ui {
         let ui = Rc::clone(self);
         add.connect_activate(move |_, _| ui.add_trainer());
         self.window.add_action(&add);
+
+        let find = gio::SimpleAction::new("find", None);
+        let search = self.search.clone();
+        find.connect_activate(move |_, _| {
+            search.grab_focus();
+            search.select_region(0, -1);
+        });
+        self.window.add_action(&find);
+        let ui = Rc::downgrade(self);
+        self.search.connect_changed(move |_| {
+            if let Some(ui) = ui.upgrade() {
+                ui.filter_cards();
+            }
+        });
+        self.search.connect_stop_search(|entry| entry.set_text(""));
+
         type Handler = fn(&Rc<Ui>, TrainerEntry);
-        let per_entry: [(&str, Handler); 4] = [
+        let per_entry: [(&str, Handler); 5] = [
+            ("check", Ui::check_setup),
             ("cheats", Ui::show_cheats),
             ("edit", Ui::edit_trainer),
             ("reset", Ui::reset_trainer_data),
@@ -244,8 +290,6 @@ impl Ui {
         }
 
         let trainers = self.library.trainers();
-        self.stack
-            .set_visible_child_name(if trainers.is_empty() { "empty" } else { "grid" });
         let changed = language_changed
             || self
                 .rendered
@@ -255,6 +299,7 @@ impl Ui {
         if changed {
             self.rebuild_cards(&trainers);
             *self.rendered.borrow_mut() = Some((trainers, language));
+            self.filter_cards();
         }
         for card in self.cards.borrow().iter() {
             self.update_card(card);
@@ -262,7 +307,37 @@ impl Ui {
         self.update_orphan_poll();
     }
 
+    /// Hide the FlowBox children themselves, so hidden cards leave no gaps.
+    fn filter_cards(&self) {
+        let rendered = self.rendered.borrow();
+        let Some((trainers, _)) = rendered.as_ref() else {
+            return;
+        };
+        let query = self.search.text();
+        let mut any = false;
+        for (card, entry) in self.cards.borrow().iter().zip(trainers) {
+            let visible = matches_search(entry, &query);
+            card.root.set_visible(visible);
+            any |= visible;
+        }
+        let page = if trainers.is_empty() {
+            "empty"
+        } else if any {
+            "grid"
+        } else {
+            "no-matches"
+        };
+        self.stack.set_visible_child_name(page);
+    }
+
     fn retranslate(&self) {
+        let hint = tr!("searchLibrary");
+        self.search.set_placeholder_text(Some(&hint));
+        self.search
+            .set_tooltip_text(Some(&format!("{hint} (Ctrl+F)")));
+        self.search
+            .update_property(&[gtk::accessible::Property::Label(&hint)]);
+        self.no_matches.set_title(&tr!("noMatches"));
         let title = tr!("title");
         self.window.set_title(Some(&title));
         self.title.set_title(&title);
@@ -335,8 +410,17 @@ impl Ui {
         badge.set_margin_start(8);
         badge.set_margin_bottom(8);
 
+        let kind = gtk::Label::new(Some(entry_badge(entry)));
+        kind.add_css_class("kaka-badge");
+        kind.set_halign(gtk::Align::End);
+        kind.set_valign(gtk::Align::Start);
+        kind.set_margin_top(8);
+        kind.set_margin_end(8);
+        kind.set_can_target(false);
+
         let cover = gtk::Overlay::new();
         cover.set_child(Some(&picture));
+        cover.add_overlay(&kind);
         cover.add_overlay(&badge);
         cover.add_css_class("kaka-cover");
         cover.set_overflow(gtk::Overflow::Hidden);
@@ -372,6 +456,7 @@ impl Ui {
         if !entry.table_path.is_empty() && !entry.table_direct {
             items.push((tr!("cheats"), "win.cheats"));
         }
+        items.push((tr!("checkSetup"), "win.check"));
         items.push((tr!("edit"), "win.edit"));
         if !entry.last_prefix.is_empty() {
             items.push((tr!("resetTrainerData"), "win.reset"));
@@ -404,7 +489,7 @@ impl Ui {
         root.append(&actions);
         Card {
             id: entry.id.clone(),
-            root,
+            root: gtk::FlowBoxChild::builder().child(&root).build(),
             badge,
             button,
         }
@@ -560,6 +645,22 @@ impl Ui {
         );
     }
 
+    fn check_setup(self: &Rc<Self>, entry: TrainerEntry) {
+        if self.busy.borrow().contains(&entry.id) {
+            return;
+        }
+        self.set_busy(&entry.id, true);
+        self.background(
+            move |library| (library.check_setup(&entry), entry),
+            |ui, (result, entry)| {
+                ui.set_busy(&entry.id, false);
+                if !ui.closing.get() && ui.library.trainer(&entry.id).as_ref() == Some(&entry) {
+                    dialogs::setup(ui, &entry.name, result);
+                }
+            },
+        );
+    }
+
     fn show_cheats(self: &Rc<Self>, entry: TrainerEntry) {
         cheat_panel::open(self, entry);
     }
@@ -604,5 +705,32 @@ impl Ui {
         }
         self.library.set_listener(None);
         self.library.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_matches_names_or_app_ids_not_paths_and_keeps_both_entry_types() {
+        let mut exe = TrainerEntry::new("one", "ÖÖ & 夜", "/hidden/trainer.exe");
+        exe.steam_app_id = Some(3_123_456_789);
+        let mut table = exe.clone();
+        table.table_path = "/hidden/test.CT".into();
+        table.steam_app_id = None;
+        assert_eq!(entry_badge(&exe), "EXE");
+        assert_eq!(entry_badge(&table), "CT");
+        for entry in [&exe, &table] {
+            assert!(matches_search(entry, "  öö "));
+            assert!(matches_search(entry, "夜"));
+            assert!(matches_search(entry, "  "));
+            assert!(!matches_search(entry, "hidden"));
+        }
+        assert!(matches_search(&exe, "3123456789"));
+        assert!(matches_search(&exe, "4567"));
+        assert!(!matches_search(&table, "4567"));
+        table.table_direct = true;
+        assert_eq!(entry_badge(&table), "CT");
     }
 }

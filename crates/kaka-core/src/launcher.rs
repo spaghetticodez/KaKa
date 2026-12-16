@@ -39,6 +39,13 @@ pub struct LaunchPlan {
     pub verb: &'static str,
 }
 
+/// A read-only snapshot, never cached or reused to launch a trainer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Setup {
+    pub game: String,
+    pub plan: LaunchPlan,
+}
+
 /// Why a launch failed. The UI turns each variant into a translated message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LaunchError {
@@ -49,8 +56,13 @@ pub enum LaunchError {
     TableNotFound {
         path: String,
     },
-    /// No running Proton game (or not the one the trainer is bound to).
+    /// No running Proton game.
     GameNotRunning,
+    /// Proton games were found, but none matches the saved AppID.
+    WrongGame {
+        expected: u64,
+        games: Vec<String>,
+    },
     /// Several games run and the trainer has no AppID; display names of the games.
     MultipleGames {
         games: Vec<String>,
@@ -241,6 +253,15 @@ impl Launcher {
         entry: &TrainerEntry,
         processes: &[ProcessInfo],
     ) -> Result<LaunchPlan, LaunchError> {
+        Self::resolve_setup(entry, processes, || self.steam_root()).map(|setup| setup.plan)
+    }
+
+    /// Shared by Check setup and Launch. No companion, log or process is created here.
+    pub(crate) fn resolve_setup(
+        entry: &TrainerEntry,
+        processes: &[ProcessInfo],
+        steam_root: impl FnOnce() -> Option<String>,
+    ) -> Result<Setup, LaunchError> {
         if !Path::new(&entry.trainer_path).is_file() {
             return Err(LaunchError::TrainerNotFound {
                 path: entry.trainer_path.clone(),
@@ -256,17 +277,17 @@ impl Launcher {
         // The game must already run. Starting a trainer first does not work with
         // Steam: its 'waitforexitandrun' waits for the prefix's wineserver (kept alive
         // by the trainer) to exit, so the game would hang until the trainer closes.
-        let game = match entry.steam_app_id {
-            Some(app_id) => match_game(&games, app_id).ok_or(LaunchError::GameNotRunning)?,
-            None => match games.as_slice() {
-                [single] => single,
-                [] => return Err(LaunchError::GameNotRunning),
-                _ => {
-                    return Err(LaunchError::MultipleGames {
-                        games: games.iter().map(|g| g.display_name()).collect(),
-                    });
-                }
-            },
+        let names = || games.iter().map(|g| g.display_name()).collect();
+        let game = match (entry.steam_app_id, games.as_slice()) {
+            (_, []) => return Err(LaunchError::GameNotRunning),
+            (Some(expected), _) => {
+                match_game(&games, expected).ok_or_else(|| LaunchError::WrongGame {
+                    expected,
+                    games: names(),
+                })?
+            }
+            (None, [single]) => single,
+            (None, _) => return Err(LaunchError::MultipleGames { games: names() }),
         };
 
         // Prefer what the game's own launcher exported: always the right drive and Steam root.
@@ -274,7 +295,7 @@ impl Launcher {
         let client = game
             .client_install_path
             .clone()
-            .or_else(|| self.steam_root())
+            .or_else(steam_root)
             .unwrap_or_default();
 
         let proton = match game
@@ -303,11 +324,18 @@ impl Launcher {
         }
 
         let script = fs::read_to_string(&proton).unwrap_or_default();
-        Ok(LaunchPlan {
-            proton_script: proton,
-            compat_data_path: prefix,
-            client_install_path: client,
-            verb: trainer_verb(&script),
+        let game = match (game.app_id, entry.steam_app_id) {
+            (None, Some(id)) => format!("{} (AppID {id})", game.label),
+            _ => game.display_name(),
+        };
+        Ok(Setup {
+            game,
+            plan: LaunchPlan {
+                proton_script: proton,
+                compat_data_path: prefix,
+                client_install_path: client,
+                verb: trainer_verb(&script),
+            },
         })
     }
 

@@ -52,6 +52,11 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    run; that is not an error.
 5. When you are done, click **Stop** in KaKa. Cheat Engine closes; the game keeps running.
 
+If KaKa reports an incomplete or invalid command file, it has not sent your new action.
+Click **Stop**, wait for Cheat Engine to close, then relaunch the table from KaKa.
+This starts a fresh command file. Check the current values before trying the action again;
+KaKa does not retry it automatically.
+
 **Direct mode.** Switch off **KaKa cheat panel** in the entry to give Cheat Engine only your table,
 without the companion and without the panel. Then attach yourself: switch on the table's own "attach" entry if it has one,
 or click the computer icon in Cheat Engine and pick the game's process. Cheat Engine asks **"Keep

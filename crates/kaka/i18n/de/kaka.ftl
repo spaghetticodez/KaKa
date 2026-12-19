@@ -134,6 +134,7 @@ tableCompanion = KaKa-Cheat-Panel
 tableCompanionHelp = Verbindet Cheat Engine mit dem Spiel und lässt dich die Cheats der Tabelle in KaKa schalten. Cheat Engine fragt bei jedem Start, ob KaKas Begleitskript laufen darf.
 cheats = Cheats
 cheatsWaiting = Warte auf Cheat Engine. Wenn es fragt, ob ein Lua-Skript laufen soll, erlaube das, das mit „KAKA =“ beginnt: das ist KaKas Begleitskript.
+cheatsHistoryInvalid = Die Befehlsdatei ist unvollständig oder ungültig. Beende Cheat Engine und starte diese Tabelle erneut über KaKa.
 cheatsDisconnected = Verbindung zu Cheat Engine verloren. Die Steuerelemente bleiben bis zur erneuten Verbindung deaktiviert.
 cheatsNotAttached = Cheat Engine ist nicht mit dem Spiel verbunden. Wähle den Prozess des Spiels in Cheat Engine.
 attachedTo = Verbunden mit { $process }

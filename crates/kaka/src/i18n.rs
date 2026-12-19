@@ -76,7 +76,8 @@ mod tests {
         for key in ["reviewSummary", "summaryPrivacy", "copySummary"] {
             assert!(en.contains(key), "missing {key}");
         }
-        assert_eq!(en.len(), 92);
+        assert!(en.contains("cheatsHistoryInvalid"));
+        assert_eq!(en.len(), 93);
         for locale in ["de", "zh"] {
             assert_eq!(keys(locale), en, "{locale}");
         }

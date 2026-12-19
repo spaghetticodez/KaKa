@@ -74,9 +74,14 @@ local function switch(seq, record, want)
 end
 
 local function apply(line)
-  local seq, verb, id, arg = line:match('^(%d+)\t(%a+)\t(%d+)\t?(.*)$')
+  -- Validate the entire frame before acknowledging it or looking up a record.
+  local seq, verb, id = line:match('^(%d+)\t(%a+)\t(%d+)\r?$')
+  local arg
+  if verb ~= 'on' and verb ~= 'off' then
+    seq, verb, id, arg = line:match('^(%d+)\t(set)\t(%d+)\t([^\t\r]*)\r?$')
+  end
   seq = tonumber(seq)
-  if seq == nil or seq <= last_seq then
+  if seq == nil or seq <= last_seq or seq > 9007199254740991 or tonumber(id) > 4294967295 then
     return
   end
   last_seq = seq
@@ -86,10 +91,8 @@ local function apply(line)
   end
   if verb == 'on' or verb == 'off' then
     switch(seq, record, verb == 'on')
-  elseif verb == 'set' then
-    record.Value = arg
   else
-    fail(seq, 'unknown command ' .. verb)
+    record.Value = arg
   end
 end
 

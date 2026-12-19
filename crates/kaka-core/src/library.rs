@@ -720,7 +720,10 @@ mod tests {
         assert!(!commands.exists());
         fs::write(state, complete).unwrap();
         assert_eq!(send().unwrap(), 1);
-        assert_eq!(fs::read(commands).unwrap(), b"1\ton\t5\n");
+        assert_eq!(fs::read(&commands).unwrap(), b"1\ton\t5\n");
+        fs::write(&commands, b"1\ton\t5\n2\toff\t5").unwrap();
+        assert_eq!(send().unwrap_err().kind(), io::ErrorKind::InvalidData);
+        assert_eq!(fs::read(commands).unwrap(), b"1\ton\t5\n2\toff\t5");
     }
 
     #[test]

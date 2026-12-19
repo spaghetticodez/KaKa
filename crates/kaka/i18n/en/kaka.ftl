@@ -134,6 +134,7 @@ tableCompanion = KaKa cheat panel
 tableCompanionHelp = Attaches Cheat Engine to the game and lets you switch the table's cheats in KaKa. Cheat Engine asks on each launch whether to run KaKa's companion script.
 cheats = Cheats
 cheatsWaiting = Waiting for Cheat Engine. When it asks whether to run a Lua script, allow the one that starts with "KAKA =": that is KaKa's companion.
+cheatsHistoryInvalid = The command file is incomplete or invalid. Stop Cheat Engine and relaunch this table from KaKa.
 cheatsDisconnected = Connection to Cheat Engine lost. Controls are paused until it reconnects.
 cheatsNotAttached = Cheat Engine is not attached to the game. Pick the game's process in Cheat Engine.
 attachedTo = Attached to { $process }

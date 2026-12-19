@@ -104,6 +104,14 @@ impl Pending {
     }
 }
 
+// Stay exact even on Lua builds using doubles for numbers. Keep in sync with apply().
+const MAX_SEQ: u64 = (1 << 53) - 1;
+
+fn sequence(text: &str) -> Option<u64> {
+    let n = text.parse::<u64>().ok()?;
+    (!text.starts_with('+') && n <= MAX_SEQ).then_some(n)
+}
+
 /// `None` unless the text is a complete state file (header ... `END`).
 /// `\r\n` line ends are accepted (`str::lines` drops the `\r`).
 pub fn parse_state(text: &str) -> Option<CeState> {
@@ -112,14 +120,15 @@ pub fn parse_state(text: &str) -> Option<CeState> {
         return None;
     }
     let mut state = CeState::default();
-    for line in lines {
+    let mut ack = None;
+    for line in lines.by_ref() {
         let fields: Vec<&str> = line.split('\t').collect();
         match fields.as_slice() {
             ["attached", pid, name] => {
                 state.pid = pid.parse().ok()?;
                 state.process = (*name).to_owned();
             }
-            ["ack", seq] => state.ack = seq.parse().ok()?,
+            ["ack", seq] if ack.is_none() => ack = Some(sequence(seq)?),
             ["rec", id, parent, vt, active, group, value, description] => {
                 let vt: u32 = vt.parse().ok()?;
                 let kind = if *group == "1" || vt == VT_GROUPED {
@@ -149,7 +158,10 @@ pub fn parse_state(text: &str) -> Option<CeState> {
             ["err", seq, message] => state
                 .errors
                 .push((seq.parse().ok()?, (*message).to_owned())),
-            ["END"] => return Some(state),
+            ["END"] => {
+                state.ack = ack?;
+                return lines.next().is_none().then_some(state);
+            }
             _ => return None,
         }
     }
@@ -180,33 +192,59 @@ impl Command {
 /// Serialises senders: two concurrent sends must not reuse a sequence number.
 static SEND: Mutex<()> = Mutex::new(());
 
-/// Appends `command` to `<dir>/commands.tsv` with the next sequence number
-/// (one past the highest in the file, so a restarted KaKa continues the
-/// sequence of a Cheat Engine that is still running). Returns that number.
+fn invalid_history() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, "invalid command history")
+}
+
+// Never finish an interrupted command with bytes from the next one.
+fn history_sequence(text: &str) -> Option<u64> {
+    if !text.is_empty() && !text.ends_with('\n') {
+        return None;
+    }
+    let mut last = 0;
+    for line in text.lines() {
+        let mut fields = line.split('\t');
+        let seq = sequence(fields.next()?)?;
+        let verb = fields.next()?;
+        let id = fields.next()?;
+        if seq <= last || id.starts_with('+') || id.parse::<u32>().is_err() {
+            return None;
+        }
+        match (verb, fields.next()) {
+            ("on" | "off", None) => (),
+            ("set", Some(value)) if !value.contains('\r') && fields.next().is_none() => (),
+            _ => return None,
+        }
+        last = seq;
+    }
+    Some(last)
+}
+
+/// Append after both queued and acknowledged commands, even if the file was lost.
 pub fn send(dir: &Path, command: &Command) -> io::Result<u64> {
     let _guard = SEND.lock().unwrap_or_else(|p| p.into_inner());
     let path = dir.join("commands.tsv");
     let last = match fs::read_to_string(&path) {
-        Ok(text) => text
-            .lines()
-            .filter_map(|l| l.split('\t').next()?.parse::<u64>().ok())
-            .max()
-            .unwrap_or(0),
+        Ok(text) => history_sequence(&text).ok_or_else(invalid_history)?,
         Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
         Err(e) => return Err(e),
     };
-    let seq = last + 1;
+    // Recheck on the worker, not just at the panel's last refresh. Never queue
+    // actions for a missing or stale companion to pick up on reconnection.
+    let state = read_state(dir).ok_or_else(|| {
+        io::Error::new(
+            io::ErrorKind::NotConnected,
+            "Cheat Engine companion unavailable",
+        )
+    })?;
+    let seq = last
+        .max(state.ack)
+        .checked_add(1)
+        .filter(|n| *n <= MAX_SEQ)
+        .ok_or_else(invalid_history)?;
     let line = command
         .to_line(seq)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "tab or line break in value"))?;
-    // Recheck on the worker, not just at the panel's last refresh. Never queue
-    // actions for a missing or stale companion to pick up on reconnection.
-    if read_state(dir).is_none() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotConnected,
-            "Cheat Engine companion unavailable",
-        ));
-    }
     let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
     // One write per line: the companion only reads complete lines.
     file.write_all(line.as_bytes())?;
@@ -323,10 +361,24 @@ err\t2\tno entry 99\nEND\n";
     }
 
     #[test]
+    fn interrupted_history_is_never_completed_by_another_action() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join("commands.tsv");
+        fs::write(dir.join("state.tsv"), SAMPLE.replace("ack\t2", "ack\t5")).unwrap();
+        for tail in ["6\ton\t1", "6\tset\t2\t25", "6", "5\toff\t1\n6\ton\t1"] {
+            fs::write(&path, tail).unwrap();
+            let err = send(dir, &Command::Off(2)).unwrap_err();
+            assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+            assert_eq!(fs::read(&path).unwrap(), tail.as_bytes());
+        }
+    }
+
+    #[test]
     fn commands_continue_the_sequence_and_refuse_line_breaks() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        fs::write(dir.join("state.tsv"), SAMPLE).unwrap();
+        fs::write(dir.join("state.tsv"), SAMPLE.replace("ack\t2", "ack\t0")).unwrap();
         assert_eq!(send(dir, &Command::On(1)).unwrap(), 1);
         assert_eq!(send(dir, &Command::Set(2, "250".into())).unwrap(), 2);
         assert_eq!(
@@ -341,6 +393,107 @@ err\t2\tno entry 99\nEND\n";
         assert_eq!(
             fs::read_to_string(dir.join("commands.tsv")).unwrap(),
             "7\toff\t1\n8\toff\t3\n"
+        );
+    }
+
+    #[test]
+    fn sequence_continues_after_both_history_and_ack() {
+        for (ack, history, next) in [
+            (0, None, 1),
+            (2, None, 3),
+            (2, Some(""), 3),
+            (2, Some("1\ton\t1\n"), 3),
+            (2, Some("7\tset\t2\t\n"), 8),
+            (7, Some("7\toff\t1\n"), 8),
+            (9_007_199_254_740_990_u64, None, 9_007_199_254_740_991),
+        ] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            let path = dir.join("commands.tsv");
+            let state = SAMPLE.replace("ack\t2", &format!("ack\t{ack}"));
+            fs::write(dir.join("state.tsv"), state).unwrap();
+            if let Some(text) = history {
+                fs::write(&path, text).unwrap();
+            }
+            assert_eq!(send(dir, &Command::On(1)).unwrap(), next);
+            assert_eq!(
+                fs::read_to_string(path).unwrap(),
+                format!("{}{next}\ton\t1\n", history.unwrap_or_default())
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_or_exhausted_history_stays_untouched() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let path = dir.join("commands.tsv");
+        fs::write(dir.join("state.tsv"), SAMPLE).unwrap();
+        for bad in [
+            "x\ton\t1\n",
+            "+3\ton\t1\n",
+            "0\ton\t1\n",
+            "3\ton\t2\toff\t1\n",
+            "3\tset\t2\n",
+            "3\tset\t2\tx\ty\n",
+            "3\tbad\t2\n",
+            "3\ton\t4294967296\n",
+            "9007199254740991\ton\t1\n",
+            "18446744073709551615\ton\t1\n",
+        ] {
+            fs::write(&path, bad).unwrap();
+            assert_eq!(
+                send(dir, &Command::On(1)).unwrap_err().kind(),
+                io::ErrorKind::InvalidData
+            );
+            assert_eq!(fs::read(&path).unwrap(), bad.as_bytes());
+        }
+    }
+
+    #[test]
+    fn a_single_valid_ack_is_required_before_writing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        for ack in [
+            "",
+            "ack\t1\nack\t2\n",
+            "ack\t+1\n",
+            "ack\t9007199254740992\n",
+        ] {
+            let state = SAMPLE.replace("ack\t2\n", ack);
+            assert!(parse_state(&state).is_none());
+            fs::write(dir.join("state.tsv"), state).unwrap();
+            assert_eq!(
+                send(dir, &Command::On(1)).unwrap_err().kind(),
+                io::ErrorKind::NotConnected
+            );
+        }
+        fs::write(
+            dir.join("state.tsv"),
+            SAMPLE.replace("ack\t2", "ack\t9007199254740991"),
+        )
+        .unwrap();
+        assert_eq!(
+            send(dir, &Command::On(1)).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert!(!dir.join("commands.tsv").exists());
+    }
+
+    #[test]
+    fn concurrent_senders_append_distinct_sequences_after_ack() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(dir.join("state.tsv"), SAMPLE).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| send(dir, &Command::On(1)).unwrap());
+            }
+        });
+        let expected: String = (3..=10).map(|seq| format!("{seq}\ton\t1\n")).collect();
+        assert_eq!(
+            fs::read_to_string(dir.join("commands.tsv")).unwrap(),
+            expected
         );
     }
 

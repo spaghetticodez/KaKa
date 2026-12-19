@@ -36,6 +36,7 @@ struct Panel {
     ui: Rc<Ui>,
     entry: TrainerEntry,
     title: adw::WindowTitle,
+    history_warning: adw::Banner,
     content: gtk::Stack,
     group: adw::PreferencesGroup,
     rows: RefCell<Vec<gtk::Widget>>,
@@ -71,6 +72,11 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     content.add_named(&disconnected, Some("disconnected"));
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    let history_warning = adw::Banner::new(&tr!("cheatsHistoryInvalid"));
+    // Hide the whole widget so its accessible name is absent until a send fails.
+    history_warning.set_visible(false);
+    history_warning.set_revealed(true);
+    toolbar.add_top_bar(&history_warning);
     toolbar.set_content(Some(&content));
     let dialog = adw::Dialog::builder()
         .title(format!("{} · {}", tr!("cheats"), entry.name))
@@ -83,6 +89,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         ui: Rc::clone(ui),
         entry,
         title,
+        history_warning,
         content,
         group,
         rows: RefCell::default(),
@@ -155,6 +162,7 @@ impl Panel {
         self.group.set_sensitive(true);
         if state.ack < self.last_ack.get() {
             // A new Cheat Engine run: its sequence numbers start again.
+            self.history_warning.set_visible(false);
             self.errors_seen.set(0);
             self.sent.borrow_mut().clear();
         }
@@ -356,11 +364,15 @@ impl Panel {
             move |l| l.send_cheat(&entry, &command),
             move |ui, result| match result {
                 Ok(seq) => {
+                    panel.history_warning.set_visible(false);
                     panel.pending.borrow_mut().sent(id, seq, Instant::now());
                     panel.sent.borrow_mut().insert(seq, name);
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::NotConnected => {
                     ui.toast(&tr!("cheatsDisconnected"), 4);
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                    panel.history_warning.set_visible(true);
                 }
                 Err(e) => ui.toast(&e.to_string(), 4),
             },

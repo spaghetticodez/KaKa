@@ -3,11 +3,12 @@
 //! KaKa <-> companion protocol is checked end to end without Cheat Engine.
 
 use std::fs;
-use std::path::Path;
-use std::process::Command;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
 
 use kaka_core::ce_companion::companion_lua;
-use kaka_core::ce_state::{RecordKind, parse_state};
+use kaka_core::ce_state::{self, RecordKind, parse_state};
 
 /// `$KAKA_LUA`, else the first of lua5.4 / lua5.3 / lua on PATH. Cheat Engine
 /// embeds Lua 5.3; the script uses nothing newer.
@@ -26,8 +27,8 @@ fn lua() -> Option<String> {
         })
 }
 
-/// Runs the companion for `dir` under the stub: `setup` before it, `driver` after.
-fn run(lua: &str, dir: &Path, setup: &str, driver: &str) {
+/// Prepare the companion under the stub: `setup` before it, `driver` after.
+fn script(dir: &Path, setup: &str, driver: &str) -> PathBuf {
     let stub = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stub_ce.lua"))
         .unwrap();
     let companion = companion_lua(
@@ -38,7 +39,14 @@ fn run(lua: &str, dir: &Path, setup: &str, driver: &str) {
     );
     let script = dir.join("run.lua");
     fs::write(&script, format!("{stub}\n{setup}\n{companion}\n{driver}")).unwrap();
-    let out = Command::new(lua).arg(&script).output().unwrap();
+    script
+}
+
+fn run(lua: &str, dir: &Path, setup: &str, driver: &str) {
+    let out = Command::new(lua)
+        .arg(script(dir, setup, driver))
+        .output()
+        .unwrap();
     assert!(
         out.status.success(),
         "{}",
@@ -65,6 +73,90 @@ assert(STUB.loaded ~= nil, "the companion itself keeps working")
         run(&lua, tmp.path(), setup, driver);
         assert!(tmp.path().join("state.tsv").exists(), "{setup}");
     }
+}
+
+#[test]
+fn sender_recovers_missing_history_in_the_same_lua_session() {
+    let Some(lua) = lua() else {
+        assert!(std::env::var_os("CI").is_none(), "CI must install lua5.4");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let path = dir.join("commands.tsv");
+    fs::write(&path, "5\tset\t2\t123\r\n").unwrap();
+    let driver = r#"
+STUB.run(2)
+local gold = getAddressList().getMemoryRecordByID(2)
+assert(last_seq == 5 and gold.Value == '123')
+print('ready'); io.flush()
+assert(io.read() == 'continue')
+STUB.run(1)
+assert(last_seq == 6 and gold.Value == '456')
+gold.Value = '789'
+STUB.run(2)
+assert(gold.Value == '789', 'command replayed')
+"#;
+    let mut child = Command::new(lua)
+        .arg(script(dir, "", driver))
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut ready = String::new();
+    BufReader::new(child.stdout.take().unwrap())
+        .read_line(&mut ready)
+        .unwrap();
+    assert_eq!(ready.trim(), "ready");
+    fs::remove_file(&path).unwrap();
+    let seq = ce_state::send(dir, &ce_state::Command::Set(2, "456".into())).unwrap();
+    writeln!(child.stdin.take().unwrap(), "continue").unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(seq, 6);
+    assert_eq!(fs::read(path).unwrap(), b"6\tset\t2\t456\n");
+    assert_eq!(ce_state::read_state(dir).unwrap().ack, 6);
+}
+
+#[test]
+fn malformed_commands_do_not_change_records_or_consume_sequences() {
+    let Some(lua) = lua() else {
+        assert!(std::env::var_os("CI").is_none(), "CI must install lua5.4");
+        return;
+    };
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    fs::write(
+        dir.join("commands.tsv"),
+        concat!(
+            "6\ton\t2\toff\t1\n7\tset\t2\n8\tset\t2\t10\textra\n",
+            "9\tunknown\t1\n10\ton\t2junk\n11\tset\t2\tbad\rvalue\n",
+            "12\ton\t4294967296\n9007199254740992\ton\t1\n"
+        ),
+    )
+    .unwrap();
+    run(
+        &lua,
+        dir,
+        "",
+        r#"
+STUB.run(2)
+local gold = getAddressList().getMemoryRecordByID(2)
+assert(not gold.Active and gold.Value == '100', 'malformed history changed a record')
+assert(last_seq == 0, 'malformed command consumed a sequence')
+local f = assert(io.open(file('commands.tsv'), 'ab'))
+f:write('1\tset\t2\t\n2\ton\t1\n')
+f:close()
+STUB.run(1)
+local ammo = getAddressList().getMemoryRecordByID(1)
+assert(gold.Value == '' and ammo.Active, 'valid commands after malformed frames')
+ammo.Active = false
+STUB.run(2)
+assert(not ammo.Active, 'replayed switch')
+"#,
+    );
+    let state = parse_state(&fs::read_to_string(dir.join("state.tsv")).unwrap()).unwrap();
+    assert_eq!(state.ack, 2);
+    assert!(state.errors.is_empty());
 }
 
 #[test]

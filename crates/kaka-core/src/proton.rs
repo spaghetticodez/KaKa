@@ -64,8 +64,10 @@ pub struct RunningGame {
     pub compat_data_path: String,
     /// `STEAM_COMPAT_CLIENT_INSTALL_PATH` (the Steam install root), if the launcher set one.
     pub client_install_path: Option<String>,
-    /// Steam AppID, if the launcher exposed one.
+    /// Only populated when processes agree on a single positive AppID.
     pub app_id: Option<u64>,
+    /// Distinct IDs when processes disagree. Never treat this as an ID-less shortcut.
+    pub conflicting_ids: Vec<u64>,
     /// Absolute path of the `proton` script the game was started with, if seen.
     pub proton_script: Option<String>,
     /// Human readable name (game executable name, or the prefix folder name).
@@ -216,15 +218,17 @@ pub fn detect_running_games(processes: &[ProcessInfo]) -> Vec<RunningGame> {
     let mut games = Vec::new();
     for compat in order {
         let procs = &groups[&compat];
-        let mut app_id = None;
+        let mut ids = Vec::new();
         let mut client = None;
         let mut proton = None;
         let mut exe = None;
         for proc in procs {
-            app_id = app_id
-                .or_else(|| positive_int(proc.env("STEAM_COMPAT_APP_ID")))
+            if let Some(id) = positive_int(proc.env("STEAM_COMPAT_APP_ID"))
                 .or_else(|| positive_int(proc.env("SteamAppId")))
-                .or_else(|| positive_int(proc.env("SteamGameId")));
+                .or_else(|| positive_int(proc.env("SteamGameId")))
+            {
+                ids.push(id);
+            }
             if client.is_none() {
                 client = proc
                     .env("STEAM_COMPAT_CLIENT_INSTALL_PATH")
@@ -255,10 +259,14 @@ pub fn detect_running_games(processes: &[ProcessInfo]) -> Vec<RunningGame> {
             continue;
         }
         let label = exe.unwrap_or_else(|| basename(&compat).to_owned());
+        ids.sort_unstable();
+        ids.dedup();
+        let app_id = if ids.len() == 1 { ids.pop() } else { None };
         games.push(RunningGame {
             compat_data_path: compat,
             client_install_path: client,
             app_id,
+            conflicting_ids: ids,
             proton_script: proton,
             label,
         });
@@ -266,13 +274,34 @@ pub fn detect_running_games(processes: &[ProcessInfo]) -> Vec<RunningGame> {
     games
 }
 
-/// Picks the running game for a trainer bound to `app_id`. Matches the AppID
-/// the launcher exported, or the prefix folder name (`compatdata/<app_id>`).
-pub fn match_game(games: &[RunningGame], app_id: u64) -> Option<&RunningGame> {
+#[derive(Debug, PartialEq, Eq)]
+pub enum MatchError {
+    Missing,
+    Ambiguous(usize),
+    Conflict,
+}
+
+/// Only use an ID-less shortcut's folder when no process reports the requested ID.
+pub fn match_game(games: &[RunningGame], app_id: u64) -> Result<&RunningGame, MatchError> {
+    if games.iter().any(|g| g.conflicting_ids.contains(&app_id)) {
+        return Err(MatchError::Conflict);
+    }
+    let exported = games.iter().any(|g| g.app_id == Some(app_id));
     let folder = app_id.to_string();
-    games
-        .iter()
-        .find(|g| g.app_id == Some(app_id) || basename(&g.compat_data_path) == folder)
+    let mut candidates = games.iter().filter(|g| {
+        if exported {
+            g.app_id == Some(app_id)
+        } else {
+            g.app_id.is_none()
+                && g.conflicting_ids.is_empty()
+                && basename(&g.compat_data_path) == folder
+        }
+    });
+    let first = candidates.next().ok_or(MatchError::Missing)?;
+    match candidates.count() {
+        0 => Ok(first),
+        others => Err(MatchError::Ambiguous(others + 1)),
+    }
 }
 
 /// Finds the Proton installation directory from a prefix's `config_info`.
@@ -542,6 +571,67 @@ mod tests {
         assert!(games.is_empty());
     }
 
+    fn game_proc(pid: i32, path: &str, id: &str) -> ProcessInfo {
+        proc(
+            pid,
+            &[("STEAM_COMPAT_DATA_PATH", path), ("SteamAppId", id)],
+            &["Game.exe"],
+        )
+    }
+
+    #[test]
+    fn exported_id_beats_folder_in_either_order() {
+        for id in ["99", ""] {
+            let mut rows = [game_proc(1, "/a/42", id), game_proc(2, "/b/123", "42")];
+            for _ in 0..2 {
+                let games = detect_running_games(&rows);
+                assert_eq!(match_game(&games, 42).unwrap().compat_data_path, "/b/123");
+                rows.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_prefix_matches_never_pick_the_first() {
+        for id in ["42", ""] {
+            let mut rows = [game_proc(1, "/a/42", id), game_proc(2, "/b/42", id)];
+            for _ in 0..2 {
+                assert_eq!(
+                    match_game(&detect_running_games(&rows), 42),
+                    Err(MatchError::Ambiguous(2))
+                );
+                rows.reverse();
+            }
+        }
+    }
+
+    #[test]
+    fn conflicting_ids_in_one_prefix_are_not_a_shortcut() {
+        let mut rows = [game_proc(1, "/a/17", "42"), game_proc(2, "/a/17/.", "99")];
+        for _ in 0..2 {
+            let games = detect_running_games(&rows);
+            assert_eq!(games.len(), 1);
+            assert_eq!(games[0].app_id, None);
+            assert_eq!(match_game(&games, 42), Err(MatchError::Conflict));
+            assert_eq!(match_game(&games, 17), Err(MatchError::Missing));
+            rows.reverse();
+        }
+    }
+
+    #[test]
+    fn agreeing_processes_count_once_and_keep_per_process_id_priority() {
+        let mut first = game_proc(1, "/a/42", "99");
+        first.env.insert("STEAM_COMPAT_APP_ID".into(), "42".into());
+        let games = detect_running_games(&[first, game_proc(2, "/a/42/.", "42")]);
+        assert_eq!(match_game(&games, 42).unwrap().compat_data_path, "/a/42");
+    }
+
+    #[test]
+    fn folder_cannot_override_a_different_id() {
+        let games = detect_running_games(&[game_proc(1, "/a/42", "99")]);
+        assert_eq!(match_game(&games, 42), Err(MatchError::Missing));
+    }
+
     #[test]
     fn several_games_are_reported_separately_match_game_picks_by_appid_or_prefix_folder() {
         let games = detect_running_games(&[
@@ -558,13 +648,13 @@ mod tests {
         assert_eq!(games.len(), 2);
         assert_eq!(
             match_game(&games, 1245620).map(|g| g.label.as_str()),
-            Some("eldenring.exe")
+            Ok("eldenring.exe")
         );
         assert_eq!(
             match_game(&games, 3123456789).map(|g| g.label.as_str()),
-            Some("shortcut.exe")
+            Ok("shortcut.exe")
         );
-        assert!(match_game(&games, 999).is_none());
+        assert_eq!(match_game(&games, 999), Err(MatchError::Missing));
     }
 
     #[test]

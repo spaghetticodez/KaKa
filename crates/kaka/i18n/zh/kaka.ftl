@@ -67,6 +67,8 @@ wrongGame =
     { $games }
 
     请启动目标游戏，或在“编辑”中检查 Steam AppID。
+ambiguousGame = 有 { $count } 个正在使用的 Proton 前缀与 AppID { $expected } 匹配。请关闭其他实例后重新检查。
+conflictingAppIds = 同一 Proton 前缀中的进程报告了不同的 AppID。请关闭使用该前缀的游戏，然后仅重新启动目标游戏。
 multipleGamesRunning =
     有多个 Proton 游戏正在运行：
 

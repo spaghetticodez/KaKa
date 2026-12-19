@@ -63,6 +63,11 @@ pub enum LaunchError {
         expected: u64,
         games: Vec<String>,
     },
+    AmbiguousGame {
+        expected: u64,
+        count: usize,
+    },
+    ConflictingAppIds,
     /// Several games run and the trainer has no AppID; display names of the games.
     MultipleGames {
         games: Vec<String>,
@@ -281,10 +286,18 @@ impl Launcher {
         let game = match (entry.steam_app_id, games.as_slice()) {
             (_, []) => return Err(LaunchError::GameNotRunning),
             (Some(expected), _) => {
-                match_game(&games, expected).ok_or_else(|| LaunchError::WrongGame {
-                    expected,
-                    games: names(),
+                use crate::proton::MatchError;
+                match_game(&games, expected).map_err(|error| match error {
+                    MatchError::Missing => LaunchError::WrongGame {
+                        expected,
+                        games: names(),
+                    },
+                    MatchError::Ambiguous(count) => LaunchError::AmbiguousGame { expected, count },
+                    MatchError::Conflict => LaunchError::ConflictingAppIds,
                 })?
+            }
+            (None, [single]) if !single.conflicting_ids.is_empty() => {
+                return Err(LaunchError::ConflictingAppIds);
             }
             (None, [single]) => single,
             (None, _) => return Err(LaunchError::MultipleGames { games: names() }),
@@ -612,6 +625,26 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn conflicting_prefix_blocks_bound_and_unbound_entries_before_proton_lookup() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let mut entry = TrainerEntry::new("test", "test", file.path().to_string_lossy());
+        let processes = ["42", "99"].map(|id| {
+            ProcessInfo::new(
+                if id == "42" { 1 } else { 2 },
+                [("STEAM_COMPAT_DATA_PATH", "/a/42"), ("SteamAppId", id)],
+                &["Game.exe"],
+            )
+        });
+        for id in [None, Some(42), Some(99)] {
+            entry.steam_app_id = id;
+            assert_eq!(
+                Launcher::resolve_setup(&entry, &processes, || panic!("unexpected lookup")),
+                Err(LaunchError::ConflictingAppIds)
+            );
+        }
+    }
 
     #[test]
     fn civil_dates() {

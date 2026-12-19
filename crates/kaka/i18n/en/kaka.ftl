@@ -67,6 +67,8 @@ wrongGame =
     { $games }
 
     Start the intended game or check the Steam AppID under Edit.
+ambiguousGame = { $count } running Proton prefixes match AppID { $expected }. Close the other instances and check again.
+conflictingAppIds = Processes in one Proton prefix report conflicting AppIDs. Close the games using that prefix, then restart only the intended game.
 multipleGamesRunning =
     Several Proton games are running:
 

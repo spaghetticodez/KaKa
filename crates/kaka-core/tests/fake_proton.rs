@@ -203,6 +203,75 @@ fn setup_is_read_only_and_launch_checks_the_prefix_again() {
 }
 
 #[test]
+fn duplicate_after_setup_blocks_launch_until_the_other_game_exits() {
+    use kaka_core::library::{Library, ProcScan};
+    use kaka_core::storage::{LIBRARY_FILE_NAME, LocalStorage};
+
+    let f = fixture();
+    let root = f.tmp.path();
+    let store = Arc::new(LocalStorage::new(root.join("data"), root.join("legacy")));
+    let launcher = Arc::new(Launcher::new(root.join("logs"), Duration::ZERO));
+    let library = Library::new(store.clone(), launcher.clone(), Arc::new(ProcScan));
+    library.load();
+    let mut entry = f.entry("Trainer.exe", Some(FAKE_APP_ID));
+    let table = f.trainers.join("Test.CT");
+    fs::write(&table, "<CheatTable/>").unwrap();
+    entry.table_path = table.to_string_lossy().into_owned();
+    entry.last_prefix = "/previous".into();
+    library.add(entry.clone()).unwrap();
+    library.add(f.entry("Console.exe", None)).unwrap();
+    let before = library.trainers();
+    let file = store.data_dir().join(LIBRARY_FILE_NAME);
+    let saved = fs::read(&file).unwrap();
+    assert_eq!(
+        library.check_setup(&entry).unwrap().plan.compat_data_path,
+        f.prefix
+    );
+
+    let other = root.join("other");
+    fs::create_dir_all(other.join("pfx")).unwrap();
+    for name in ["config_info", "version"] {
+        fs::copy(Path::new(&f.prefix).join(name), other.join(name)).unwrap();
+    }
+    struct Other(Child);
+    impl Drop for Other {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+    let second = Other(
+        Command::new("bash")
+            .args(["-c", "exec -a OtherGame.exe sleep 60"])
+            .env("STEAM_COMPAT_DATA_PATH", &other)
+            .env("SteamAppId", FAKE_APP_ID.to_string())
+            .spawn()
+            .unwrap(),
+    );
+    assert!(wait_until(|| detect_running_games(&scan_processes())
+        .iter()
+        .any(|g| Path::new(&g.compat_data_path) == other)));
+    let blocker = LaunchError::AmbiguousGame {
+        expected: FAKE_APP_ID,
+        count: 2,
+    };
+    assert_eq!(library.check_setup(&entry), Err(blocker.clone()));
+    assert_eq!(library.trainers(), before);
+    assert_eq!(fs::read(file).unwrap(), saved);
+    assert_eq!(library.launch(&entry), Err(blocker));
+    assert_eq!(library.trainer(&entry.id).unwrap().last_prefix, "/previous");
+    assert!(!launcher.log_dir().exists());
+    assert!(!launcher.companion_dir(&entry.id).exists());
+    assert!(launcher.live_ids().is_empty());
+    assert!(!f.proton_dir.join("record-Trainer.exe.txt").exists());
+    drop(second);
+    assert_eq!(
+        library.check_setup(&entry).unwrap().plan.compat_data_path,
+        f.prefix
+    );
+}
+
+#[test]
 fn refuses_while_the_game_is_still_setting_up_its_prefix() {
     let f = fixture();
     fs::remove_file(Path::new(&f.prefix).join("version")).unwrap();

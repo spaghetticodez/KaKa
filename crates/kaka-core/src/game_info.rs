@@ -223,6 +223,7 @@ mod tests {
                 .into_owned(),
             client_install_path: Some(root.to_string_lossy().into_owned()),
             app_id: Some(1245620),
+            conflicting_ids: vec![],
             proton_script: None,
             label: "eldenring.exe".into(),
         };
@@ -248,6 +249,7 @@ mod tests {
                 .into_owned(),
             client_install_path: None,
             app_id: None,
+            conflicting_ids: vec![],
             proton_script: None,
             label: "Cyberpunk2077.exe".into(),
         };

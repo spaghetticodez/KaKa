@@ -36,8 +36,12 @@ script, or the first problem to fix. This does not start anything, generate a co
 or reorder the library. It cannot verify that a trainer is safe or matches your game version.
 Launch checks the current state again.
 
-**Steam AppID (optional, per trainer)** — only needed when several Proton games run at once; KaKa then
-picks the game with that AppID. See [how to find the AppID](docs/how_to_get_appid.md).
+**Steam AppID (optional, per trainer)** — set it to target a specific game, especially when several
+Proton games are running. KaKa prefers the AppID reported by the launcher. If no reported ID matches,
+it can use a matching prefix folder name only for a game that reports no ID (for example, a shortcut).
+If several prefixes match, close the other instances and run **Check setup** again. If processes in one
+prefix report conflicting IDs, restart only the intended game in that prefix. KaKa won't guess which
+instance to use. See [how to find the AppID](docs/how_to_get_appid.md).
 
 Always start the game first. A trainer started before the game keeps the prefix's Wine server alive,
 and Steam waits for that server to exit before it starts the game — the game would hang until the

@@ -59,6 +59,12 @@ pub fn launch_error_text(error: &LaunchError) -> String {
         }
         LaunchError::TableNotFound { path } => tr!("tableNotFound", tablePath = path.as_str()),
         LaunchError::GameNotRunning => tr!("gameNotRunning"),
+        LaunchError::AmbiguousGame { expected, count } => tr!(
+            "ambiguousGame",
+            expected = expected.to_string(),
+            count = count.to_string()
+        ),
+        LaunchError::ConflictingAppIds => tr!("conflictingAppIds"),
         LaunchError::WrongGame { games, .. } | LaunchError::MultipleGames { games } => {
             let list = games
                 .iter()
@@ -181,6 +187,14 @@ mod tests {
                 },
                 "Prefix: /c/7",
             ),
+            (
+                LaunchError::AmbiguousGame {
+                    expected: 42,
+                    count: 2,
+                },
+                "2 running Proton prefixes match AppID 42",
+            ),
+            (LaunchError::ConflictingAppIds, "conflicting AppIDs"),
             (LaunchError::GameStarting, "still starting"),
             (
                 LaunchError::TrainerExited {

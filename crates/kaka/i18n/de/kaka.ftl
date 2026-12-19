@@ -67,6 +67,8 @@ wrongGame =
     { $games }
 
     Starte das gewünschte Spiel oder prüfe die Steam-AppID unter „Bearbeiten“.
+ambiguousGame = { $count } aktive Proton-Präfixe passen zur AppID { $expected }. Schließe die anderen Instanzen und prüfe erneut.
+conflictingAppIds = Prozesse im selben Proton-Präfix melden unterschiedliche AppIDs. Schließe die Spiele in diesem Präfix und starte nur das gewünschte Spiel neu.
 multipleGamesRunning =
     Mehrere Proton-Spiele laufen:
 

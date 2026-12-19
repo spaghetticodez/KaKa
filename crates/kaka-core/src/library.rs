@@ -920,6 +920,9 @@ mod tests {
         *lock(&f.backend.failure) = Some(LaunchError::GameNotRunning);
         assert!(f.library.launch(&f.library.trainers()[0]).is_err());
         assert_eq!(lock(&f.store.library)[0].last_prefix, "/compat/1245620");
+        *lock(&f.backend.failure) = None;
+        f.library.launch(&f.library.trainers()[0]).unwrap();
+        assert_eq!(lock(&f.store.library)[0].last_prefix, "/compat/other");
     }
 
     #[test]

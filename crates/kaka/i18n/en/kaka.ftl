@@ -115,6 +115,7 @@ useRunningGame = Use running game
 chooseGame = Which game?
 quit = Quit
 about = About KaKa
+aboutDescription = Run your own Windows trainers and Cheat Engine tables in the Proton prefix of a running game. KaKa works offline on Linux and never downloads trainers or collects telemetry.
 moreActions = More actions
 cheatTable = Cheat Engine table (.CT, optional)
 cheatTableHelp = To use a table, pick Cheat Engine's cheatengine-x86_64.exe as the trainer: KaKa opens the table in it. Tables can contain Lua and Auto Assembler scripts that run with your user rights. Only use tables you trust.

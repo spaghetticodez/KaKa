@@ -115,6 +115,7 @@ useRunningGame = 使用正在运行的游戏
 chooseGame = 选择游戏
 quit = 退出
 about = 关于 KaKa
+aboutDescription = 在运行中游戏的 Proton 前缀里启动你自己的 Windows 修改器和 Cheat Engine 表。KaKa 在 Linux 上离线运行，不下载修改器，也不收集遥测数据。
 moreActions = 更多操作
 cheatTable = Cheat Engine 表（.CT，可选）
 cheatTableHelp = 要使用表，请选择 Cheat Engine 的 cheatengine-x86_64.exe 作为修改器：KaKa 会用它打开该表。表中可能包含以你的用户权限运行的 Lua 和自动汇编脚本，请只使用你信任的表。

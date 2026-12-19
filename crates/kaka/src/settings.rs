@@ -225,7 +225,7 @@ fn about_dialog() -> adw::AboutDialog {
         .website(SOURCE_URL)
         .issue_url(format!("{SOURCE_URL}/issues"))
         .license_type(gtk::License::Agpl30)
-        .comments(tr!("title"))
+        .comments(tr!("aboutDescription"))
         .build();
     about.add_link(&tr!("sourceCode"), SOURCE_URL);
     about.add_credit_section(Some(&tr!("basedOn")), &[&format!("wyyadd {UPSTREAM_URL}")]);

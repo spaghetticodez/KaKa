@@ -1,15 +1,32 @@
 <div align="center">
   <img src="data/icons/io.github.spaghetticodez.kaka.png" width="120" alt="KaKa logo">
   <h1>KaKa Trainer Launcher</h1>
-  <p>Run your own Windows game trainers inside the Proton prefix of the game you are playing — on Linux.</p>
+  <p>Run Windows trainers and Cheat Engine tables alongside your Proton games on Linux.</p>
+  <p>
+    <a href="https://github.com/spaghetticodez/KaKa/releases/latest"><strong>Download for Linux x86_64</strong></a> ·
+    <a href="#build-and-install">Install</a> ·
+    <a href="docs/cheat_engine.md">Cheat Engine guide</a> ·
+    <a href="#troubleshooting">Troubleshooting</a>
+  </p>
 </div>
 
-KaKa is a **Linux-only, offline** fork of [LaLa Trainers Launcher](https://github.com/wyyadd/LaLa).
-It has no online catalogue, no update checks and no telemetry: you add trainer `.exe` files you
-already have, KaKa finds the running Proton game and starts the trainer in the same Wine prefix.
+**Start the game first.** KaKa finds its Proton build and Wine prefix, so you don't have to
+hunt through Steam library folders or set up a separate prefix for each trainer. Bring your own
+files: KaKa works offline, with no catalogue, downloads, update checks or telemetry.
 
-Since 2.0 KaKa is a native GTK4 / libadwaita app written in Rust (1.x was Flutter). Your library and
-settings carry over unchanged.
+| What you have | What to do in KaKa |
+| --- | --- |
+| A Windows trainer (`.exe`) | Add the file, choose **Use running game**, then **Launch**. |
+| A Cheat Engine table (`.CT`) | Select your Windows copy of Cheat Engine and the table. Use KaKa's Cheats panel or open the table directly in Cheat Engine. |
+| Several games running | Set the Steam AppID on the card. Use **Check setup** to confirm the target without launching anything. |
+| A growing library | Press **Ctrl+F** to search names and AppIDs. **EXE** and **CT** badges distinguish entries for the same game. |
+
+> [!WARNING]
+> Use only trusted files in offline, single-player games without anti-cheat. Trainers and table
+> scripts run with your user permissions. [Read the safety notes](#safety).
+
+KaKa is a Linux-only fork of [LaLa Trainers Launcher](https://github.com/wyyadd/LaLa).
+Since 2.0 it uses Rust, GTK4 and libadwaita. Libraries and settings from the Flutter version carry over.
 
 ## How it works
 

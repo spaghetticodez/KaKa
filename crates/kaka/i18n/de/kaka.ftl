@@ -115,6 +115,7 @@ useRunningGame = Laufendes Spiel übernehmen
 chooseGame = Welches Spiel?
 quit = Beenden
 about = Über KaKa
+aboutDescription = Starte eigene Windows-Trainer und Cheat-Engine-Tabellen im Proton-Präfix eines laufenden Spiels. KaKa arbeitet unter Linux offline, lädt keine Trainer herunter und erfasst keine Telemetriedaten.
 moreActions = Weitere Aktionen
 cheatTable = Cheat-Engine-Tabelle (.CT, optional)
 cheatTableHelp = Für eine Tabelle wähle die cheatengine-x86_64.exe von Cheat Engine als Trainer: KaKa öffnet die Tabelle darin. Tabellen können Lua- und Auto-Assembler-Skripte enthalten, die mit deinen Benutzerrechten laufen. Nutze nur Tabellen, denen du vertraust.

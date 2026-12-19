@@ -139,10 +139,19 @@ are imported once. LaLa online-catalogue entries are skipped. The LaLa files are
   `AppData/Local/FLiNGTrainer/` and empties `AppData/Local/Temp/` in the prefix the trainer last ran in,
   after showing the exact paths, and refuses while anything still runs in that prefix.
   Do not delete Proton's `pfx.lock` for this; it is a lock, not a stale marker.
-- Anything else: open the log from the error dialog, or the log folder from Settings
-  (`~/.local/state/kaka/logs/`). Still stuck? [Open an issue](https://github.com/spaghetticodez/KaKa/issues/new/choose)
-  (Settings → About → Report an Issue) and attach that log, with your user name removed from the paths.
-  Security problems: see [SECURITY.md](SECURITY.md).
+
+### Reporting a problem
+
+In **Check setup** or a launch error dialog, choose **Review summary**. Check the preview, then
+choose **Copy summary** and paste it into a [bug report](https://github.com/spaghetticodez/KaKa/issues/new/choose).
+For example: `KaKa 2.4.0 | setup | ct-panel | ambiguous_target`.
+
+The summary contains the KaKa version, action, entry type and result code. A successful setup check
+also shows the Proton command when known. It excludes names, paths, IDs and log output. Nothing is
+sent automatically. **Cancel** leaves your clipboard unchanged; clipboard managers may retain copies.
+
+For local details, use **Open log** or the log folder in Settings. If someone asks for a log excerpt,
+review it first and remove personal information. Report security issues [privately](SECURITY.md).
 
 ## Safety
 

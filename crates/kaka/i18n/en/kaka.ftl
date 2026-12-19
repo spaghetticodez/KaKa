@@ -52,6 +52,9 @@ gameNotRunning =
     Start the game first (Steam, Heroic, Lutris or another Proton launcher), then launch the trainer.
 searchLibrary = Game name or AppID
 noMatches = No matching trainers
+reviewSummary = Review summary
+summaryPrivacy = Only the line below will be copied. It excludes names, paths, IDs and logs. Nothing is sent. Clipboard managers may keep a copy.
+copySummary = Copy summary
 checkSetup = Check setup
 setupReady =
     Game: { $game }

@@ -98,8 +98,97 @@ pub fn launch_error_text(error: &LaunchError) -> String {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum EntryKind {
+    Exe,
+    Direct,
+    Panel,
+}
+
+impl From<&kaka_core::model::TrainerEntry> for EntryKind {
+    fn from(entry: &kaka_core::model::TrainerEntry) -> Self {
+        if entry.table_path.is_empty() {
+            Self::Exe
+        } else if entry.table_direct {
+            Self::Direct
+        } else {
+            Self::Panel
+        }
+    }
+}
+
+enum Report<'a> {
+    Ready(&'a Setup),
+    Blocked(&'a LaunchError),
+    LaunchFailed(&'a LaunchError),
+}
+
+// Only fixed codes leave this boundary. Never interpolate local details or log output.
+fn summary(kind: EntryKind, report: Report<'_>) -> String {
+    let kind = match kind {
+        EntryKind::Exe => "exe",
+        EntryKind::Direct => "ct-direct",
+        EntryKind::Panel => "ct-panel",
+    };
+    let code = |error: &LaunchError| match error {
+        LaunchError::TrainerNotFound { .. } => "trainer_missing",
+        LaunchError::TableNotFound { .. } => "table_missing",
+        LaunchError::GameNotRunning => "game_not_running",
+        LaunchError::WrongGame { .. } => "wrong_game",
+        LaunchError::MultipleGames { .. } => "multiple_games",
+        LaunchError::AmbiguousGame { .. } => "ambiguous_target",
+        LaunchError::ConflictingAppIds => "conflicting_ids",
+        LaunchError::ProtonNotFound { .. } => "proton_missing",
+        LaunchError::GameStarting => "game_starting",
+        LaunchError::TrainerExited { .. } => "trainer_exited",
+        LaunchError::AlreadyRunning { .. } => "already_running",
+        LaunchError::Spawn { .. } => "spawn_failed",
+    };
+    let (action, result) = match report {
+        Report::Ready(setup) => {
+            let ready = match setup.plan.verb {
+                "run" => "ready | run",
+                "runinprefix" => "ready | runinprefix",
+                _ => "ready",
+            };
+            ("setup", ready)
+        }
+        Report::Blocked(error) => ("setup", code(error)),
+        Report::LaunchFailed(error) => ("launch", code(error)),
+    };
+    format!("KaKa {} | {action} | {kind} | {result}", crate::VERSION)
+}
+
+/// Keep the local dialog's detailed text out of the copy handler.
+fn present_report(ui: &Rc<Ui>, dialog: adw::AlertDialog, text: String) {
+    dialog.add_response("review", &response_label(&tr!("reviewSummary")));
+    let window = ui.window.clone();
+    dialog.connect_response(Some("review"), move |_, _| {
+        let preview =
+            adw::AlertDialog::new(Some(&tr!("reviewSummary")), Some(&tr!("summaryPrivacy")));
+        preview.set_extra_child(Some(&selectable(&text)));
+        preview.add_response("cancel", &response_label(&tr!("cancel")));
+        preview.add_response("copy", &response_label(&tr!("copySummary")));
+        preview.set_close_response("cancel");
+        preview.set_default_response(Some("cancel"));
+        let clipboard = window.clipboard();
+        let text = text.clone();
+        preview.connect_response(Some("copy"), move |_, _| clipboard.set_text(&text));
+        preview.present(Some(&window));
+    });
+    dialog.add_response("ok", &response_label(&tr!("ok")));
+    dialog.set_default_response(Some("ok"));
+    dialog.set_close_response("ok");
+    dialog.present(Some(&ui.window));
+}
+
 /// A snapshot only: never launch from this dialog or reuse the resolved plan.
-pub fn setup(ui: &Rc<Ui>, name: &str, result: Result<Setup, LaunchError>) {
+pub fn setup(ui: &Rc<Ui>, name: &str, kind: EntryKind, result: Result<Setup, LaunchError>) {
+    let report = match &result {
+        Ok(setup) => Report::Ready(setup),
+        Err(error) => Report::Blocked(error),
+    };
+    let text = summary(kind, report);
     let (heading, details) = match result {
         Ok(setup) => (
             tr!("checkSetup"),
@@ -114,14 +203,11 @@ pub fn setup(ui: &Rc<Ui>, name: &str, result: Result<Setup, LaunchError>) {
     };
     let dialog = adw::AlertDialog::new(Some(&heading), None);
     dialog.set_extra_child(Some(&selectable(&format!("{name}\n\n{details}"))));
-    dialog.add_response("ok", &response_label(&tr!("ok")));
-    dialog.set_default_response(Some("ok"));
-    dialog.set_close_response("ok");
-    dialog.present(Some(&ui.window));
+    present_report(ui, dialog, text);
 }
 
 /// Why the launch failed, with "Open log" when there is a log.
-pub fn launch_error(ui: &Rc<Ui>, error: &LaunchError) {
+pub fn launch_error(ui: &Rc<Ui>, kind: EntryKind, error: &LaunchError) {
     let dialog = adw::AlertDialog::new(Some(&tr!("launchFail")), None);
     dialog.set_extra_child(Some(&selectable(&launch_error_text(error))));
     if let Some(log) = error.log_path() {
@@ -129,10 +215,7 @@ pub fn launch_error(ui: &Rc<Ui>, error: &LaunchError) {
         let (window, log) = (ui.window.clone(), log.to_owned());
         dialog.connect_response(Some("log"), move |_, _| open_path(&window, Path::new(&log)));
     }
-    dialog.add_response("ok", &response_label(&tr!("ok")));
-    dialog.set_default_response(Some("ok"));
-    dialog.set_close_response("ok");
-    dialog.present(Some(&ui.window));
+    present_report(ui, dialog, summary(kind, Report::LaunchFailed(error)));
 }
 
 /// Opens a local file in its default application, or a folder in the file manager.
@@ -231,6 +314,112 @@ mod tests {
             exited.contains("boom") && exited.ends_with("Full log: /l/x.log"),
             "{exited}"
         );
+    }
+
+    #[test]
+    fn summary_does_not_copy_local_details() {
+        let private = "<b>/home/FakeUser/secret.exe</b>\n\tAppID 12345";
+        let mut entry = kaka_core::model::TrainerEntry::new(private, private, private);
+        entry.steam_app_id = Some(12345);
+        let kind = EntryKind::from(&entry);
+        let cases = [
+            (
+                LaunchError::TrainerNotFound {
+                    path: private.into(),
+                },
+                "trainer_missing",
+            ),
+            (
+                LaunchError::TableNotFound {
+                    path: private.into(),
+                },
+                "table_missing",
+            ),
+            (LaunchError::GameNotRunning, "game_not_running"),
+            (
+                LaunchError::WrongGame {
+                    expected: 12345,
+                    games: vec![private.into()],
+                },
+                "wrong_game",
+            ),
+            (
+                LaunchError::MultipleGames {
+                    games: vec![private.into()],
+                },
+                "multiple_games",
+            ),
+            (
+                LaunchError::AmbiguousGame {
+                    expected: 12345,
+                    count: 7,
+                },
+                "ambiguous_target",
+            ),
+            (LaunchError::ConflictingAppIds, "conflicting_ids"),
+            (
+                LaunchError::ProtonNotFound {
+                    prefix: private.into(),
+                },
+                "proton_missing",
+            ),
+            (LaunchError::GameStarting, "game_starting"),
+            (
+                LaunchError::TrainerExited {
+                    code: 12345,
+                    output: private.into(),
+                    log_path: private.into(),
+                },
+                "trainer_exited",
+            ),
+            (
+                LaunchError::AlreadyRunning {
+                    name: private.into(),
+                },
+                "already_running",
+            ),
+            (
+                LaunchError::Spawn {
+                    message: private.into(),
+                    log_path: Some(private.into()),
+                },
+                "spawn_failed",
+            ),
+        ];
+        for (error, code) in cases {
+            assert_eq!(
+                summary(kind, Report::LaunchFailed(&error)),
+                format!("KaKa {} | launch | exe | {code}", crate::VERSION)
+            );
+            assert_eq!(
+                summary(kind, Report::Blocked(&error)),
+                format!("KaKa {} | setup | exe | {code}", crate::VERSION)
+            );
+        }
+        entry.table_path = private.into();
+        let mut setup = Setup {
+            game: private.into(),
+            plan: kaka_core::launcher::LaunchPlan {
+                proton_script: private.into(),
+                compat_data_path: private.into(),
+                client_install_path: private.into(),
+                verb: "runinprefix",
+            },
+        };
+        for (direct, label) in [(false, "ct-panel"), (true, "ct-direct")] {
+            entry.table_direct = direct;
+            for (verb, suffix) in [
+                ("runinprefix", " | runinprefix"),
+                ("run", " | run"),
+                (private, ""),
+            ] {
+                setup.plan.verb = verb;
+                assert_eq!(
+                    summary(EntryKind::from(&entry), Report::Ready(&setup)),
+                    format!("KaKa {} | setup | {label} | ready{suffix}", crate::VERSION)
+                );
+            }
+        }
     }
 
     #[test]

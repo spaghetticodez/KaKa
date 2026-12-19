@@ -566,8 +566,8 @@ impl Ui {
         }
         self.set_busy(id, true);
         let (id, name) = (id.to_owned(), entry.name.clone());
-        let panel_entry =
-            (!entry.table_path.is_empty() && !entry.table_direct).then(|| entry.clone());
+        let kind = dialogs::EntryKind::from(&entry);
+        let panel_entry = matches!(kind, dialogs::EntryKind::Panel).then(|| entry.clone());
         self.background(
             move |l| l.launch(&entry),
             move |ui, result| {
@@ -583,7 +583,7 @@ impl Ui {
                         ui.toast(&tr!("trainerAlreadyRunning", name = name.as_str()), 2)
                     }
                     // Not modal for the card: it leaves its busy state while the dialog is open.
-                    Err(error) => dialogs::launch_error(ui, &error),
+                    Err(error) => dialogs::launch_error(ui, kind, &error),
                 }
             },
         );
@@ -655,7 +655,7 @@ impl Ui {
             |ui, (result, entry)| {
                 ui.set_busy(&entry.id, false);
                 if !ui.closing.get() && ui.library.trainer(&entry.id).as_ref() == Some(&entry) {
-                    dialogs::setup(ui, &entry.name, result);
+                    dialogs::setup(ui, &entry.name, dialogs::EntryKind::from(&entry), result);
                 }
             },
         );

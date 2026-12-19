@@ -73,7 +73,10 @@ mod tests {
     fn every_language_has_exactly_the_english_keys() {
         let en = keys("en");
         assert!(en.contains("aboutDescription"));
-        assert_eq!(en.len(), 89);
+        for key in ["reviewSummary", "summaryPrivacy", "copySummary"] {
+            assert!(en.contains(key), "missing {key}");
+        }
+        assert_eq!(en.len(), 92);
         for locale in ["de", "zh"] {
             assert_eq!(keys(locale), en, "{locale}");
         }

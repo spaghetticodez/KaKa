@@ -57,6 +57,10 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    not counted. Switching an entry off while the view is on removes it from the view — turn the
    view off, or use Cheat Engine, to switch it back on.
 
+   **Expand all** and **Collapse all** open or close every group that can open. A group whose
+   script is off stays closed, and neither button changes a switch or sends a command. A search
+   still opens the groups that lead to a match; clearing it keeps the expansion these buttons set.
+
    The header says which process Cheat Engine is attached to. If the companion stops sending updates,
    KaKa pauses the controls until fresh data arrives. Actions you try while disconnected are not queued.
    If a switch fails (for example after a game update), KaKa shows Cheat Engine's reason and the

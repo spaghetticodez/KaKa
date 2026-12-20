@@ -91,6 +91,12 @@ impl Tree {
     }
 }
 
+/// Presentation only. `None` means leave the row alone: a script switch that is
+/// off must not be enabled just to reveal its children.
+pub(super) fn presented_expanded(can_expand: bool, open: bool) -> Option<bool> {
+    can_expand.then_some(open)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -225,5 +231,14 @@ mod tests {
         let mask = [false, true, false, true];
         // Rifle matches; Burst is its on child; the off value stays hidden.
         assert_eq!(visible_ids(&tree, "rifle", Some(&mask)), [1, 2, 4]);
+    }
+
+    #[test]
+    fn expand_all_leaves_a_group_closed_when_its_script_is_off() {
+        // `can_expand` is the row's enable switch. None means do not touch it.
+        assert_eq!(super::presented_expanded(true, true), Some(true));
+        assert_eq!(super::presented_expanded(false, true), None);
+        assert_eq!(super::presented_expanded(true, false), Some(false));
+        assert_eq!(super::presented_expanded(false, false), None);
     }
 }

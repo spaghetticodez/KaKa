@@ -86,10 +86,12 @@ mod tests {
             "activeOnly",
             "activeCount",
             "noActiveCheats",
+            "expandAll",
+            "collapseAll",
         ] {
             assert!(en.contains(key), "missing {key}");
         }
-        assert_eq!(en.len(), 101);
+        assert_eq!(en.len(), 103);
         for locale in ["de", "zh"] {
             assert_eq!(keys(locale), en, "{locale}");
         }

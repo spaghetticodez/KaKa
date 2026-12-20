@@ -44,6 +44,8 @@ struct Panel {
     group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
     active_toggle: gtk::ToggleButton,
+    expand_all: gtk::Button,
+    collapse_all: gtk::Button,
     counter: gtk::Label,
     tree: RefCell<Option<Tree>>,
     before_search: RefCell<HashMap<u32, bool>>,
@@ -62,6 +64,18 @@ struct Panel {
     sent: RefCell<HashMap<u64, String>>,
     errors_seen: Cell<u64>,
     last_ack: Cell<u64>,
+}
+
+fn expansion_button(icon: &str, label: &str) -> gtk::Button {
+    let button = gtk::Button::builder()
+        .icon_name(icon)
+        .tooltip_text(label)
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .build();
+    button.add_css_class("flat");
+    button.update_property(&[gtk::accessible::Property::Label(label)]);
+    button
 }
 
 pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
@@ -102,6 +116,8 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         .build();
     let counter = gtk::Label::builder().valign(gtk::Align::Center).build();
     counter.add_css_class("dim-label");
+    let expand_all = expansion_button("pan-down-symbolic", &tr!("expandAll"));
+    let collapse_all = expansion_button("pan-up-symbolic", &tr!("collapseAll"));
     let bar = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(8)
@@ -110,6 +126,8 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         .margin_bottom(8)
         .build();
     bar.append(&search);
+    bar.append(&expand_all);
+    bar.append(&collapse_all);
     bar.append(&active_toggle);
     bar.append(&counter);
     toolbar.add_top_bar(&bar);
@@ -135,6 +153,8 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         group,
         search: search.clone(),
         active_toggle: active_toggle.clone(),
+        expand_all: expand_all.clone(),
+        collapse_all: collapse_all.clone(),
         counter: counter.clone(),
         tree: RefCell::new(Some(Tree::default())),
         before_search: RefCell::default(),
@@ -152,6 +172,8 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     });
     let weak = Rc::downgrade(&panel);
     let weak_toggle = weak.clone();
+    let weak_expand = weak.clone();
+    let weak_collapse = weak.clone();
     search.connect_changed(move |_| {
         if let Some(panel) = weak.upgrade()
             && panel.open.get()
@@ -164,6 +186,20 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
             && panel.open.get()
         {
             panel.filter();
+        }
+    });
+    expand_all.connect_clicked(move |_| {
+        if let Some(panel) = weak_expand.upgrade()
+            && panel.open.get()
+        {
+            panel.set_expansion(true);
+        }
+    });
+    collapse_all.connect_clicked(move |_| {
+        if let Some(panel) = weak_collapse.upgrade()
+            && panel.open.get()
+        {
+            panel.set_expansion(false);
         }
     });
     let keys = gtk::EventControllerKey::new();
@@ -234,11 +270,15 @@ impl Panel {
                 self.content.set_visible_child_name("disconnected");
             }
             self.group.set_sensitive(false);
+            self.expand_all.set_sensitive(false);
+            self.collapse_all.set_sensitive(false);
             self.set_counter(&[]);
             return;
         };
         let resumed = !self.connected_once.replace(true) || !self.group.is_sensitive();
         self.group.set_sensitive(true);
+        self.expand_all.set_sensitive(true);
+        self.collapse_all.set_sensitive(true);
         if state.ack < self.last_ack.get() {
             // A new Cheat Engine run: its sequence numbers start again.
             self.history_warning.set_visible(false);
@@ -329,6 +369,34 @@ impl Panel {
         } else {
             "controls"
         });
+    }
+
+    /// Opens or closes every group that is allowed to. Never touches a switch.
+    fn set_expansion(&self, open: bool) {
+        if !self.connected_once.get() || !self.group.is_sensitive() {
+            return;
+        }
+        let tree = self.tree.borrow();
+        let Some(tree) = tree.as_ref() else {
+            return;
+        };
+        let rows = self.rows.borrow();
+        let mut saved = self.before_search.borrow_mut();
+        self.updating.set(true);
+        for (node, row) in tree.0.iter().zip(rows.iter()) {
+            let Some(expander) = row.downcast_ref::<adw::ExpanderRow>() else {
+                continue;
+            };
+            let Some(expanded) = search::presented_expanded(expander.enables_expansion(), open)
+            else {
+                continue;
+            };
+            expander.set_expanded(expanded);
+            if let Some(slot) = saved.get_mut(&node.id) {
+                *slot = expanded;
+            }
+        }
+        self.updating.set(false);
     }
 
     /// Effective on/off state per row, read from the widgets so a pending

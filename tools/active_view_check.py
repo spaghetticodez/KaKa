@@ -50,9 +50,11 @@ def run(binary, backend):
         return f"rec\t{i}\t{parent}\t{kind}\t{active}\t0\t{value}\t{name}\n"
 
     # Player (group, collapsed) > Inf ammo (script, ON), Gold (value, off); Speed (script, off).
-    base = rec(1, "Player", -1, 14) + rec(2, "Inf ammo", 1, 11, active=1) + rec(3, "Gold", 1, 2) + rec(4, "Speed", -1, 11)
-    on4 = rec(1, "Player", -1, 14) + rec(2, "Inf ammo", 1, 11, active=1) + rec(3, "Gold", 1, 2) + rec(4, "Speed", -1, 11, active=1)
-    alloff = rec(1, "Player", -1, 14) + rec(2, "Inf ammo", 1, 11) + rec(3, "Gold", 1, 2) + rec(4, "Speed", -1, 11)
+    # Locked is a script group that is off, so Expand all must not open Secret.
+    locked = rec(5, 'Locked', -1, 11) + rec(6, 'Secret', 5, 11)
+    base = rec(1, 'Player', -1, 14) + rec(2, 'Inf ammo', 1, 11, active=1) + rec(3, 'Gold', 1, 2) + rec(4, 'Speed', -1, 11) + locked
+    on4 = rec(1, 'Player', -1, 14) + rec(2, 'Inf ammo', 1, 11, active=1) + rec(3, 'Gold', 1, 2) + rec(4, 'Speed', -1, 11, active=1) + locked
+    alloff = rec(1, 'Player', -1, 14) + rec(2, 'Inf ammo', 1, 11) + rec(3, 'Gold', 1, 2) + rec(4, 'Speed', -1, 11) + locked
 
     def publish(body):
         tmp = ce / "new"
@@ -111,8 +113,20 @@ def run(binary, backend):
         check("Player")
         check("Speed")
         check("1 active")
-        assert "Inf ammo" not in drive("dump"), "collapsed child must not show"
-        assert "toggle button: 'Active only' off" in drive("states"), drive("states")
+        assert 'Inf ammo' not in drive('dump'), 'collapsed child must not show'
+        assert "toggle button: 'Active only' off" in drive('states'), drive('states')
+
+        # Expand all reveals the plain group. The off script stays off and sends nothing.
+        drive('click', 'button', 'Expand all')
+        time.sleep(0.3)
+        opened = drive('dump')
+        assert 'Inf ammo' in opened and 'Gold' in opened and 'Secret' not in opened, opened[:2200]
+        assert "'Locked' ON" not in drive('states')
+        assert cmd.read_bytes() == initial
+        drive('click', 'button', 'Collapse all')
+        check('Player', 'Inf ammo')
+        assert 'Secret' not in drive('dump')
+        assert cmd.read_bytes() == initial
 
         # 2. Active only: off roots hide, the on row's ancestor stays; nothing sent.
         drive("click", "toggle button", "Active only")

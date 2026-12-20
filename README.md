@@ -50,6 +50,8 @@ Cheat Engine tables. Filtering does not change library order.
 
 **Find a cheat** — inside **Cheats**, press **Ctrl+F** to search entry names. Matching groups
 show their contents. Search never turns on a script. Press **Esc** to clear the search.
+**Active only** beside the search keeps just the entries that are on and counts them; it
+combines with the search and never changes a switch.
 
 **Check setup** — choose **⋮ → Check setup** on a card to see the running game, prefix and Proton
 script, or the first problem to fix. This does not start anything, generate a companion, write a log

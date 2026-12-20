@@ -50,6 +50,11 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    off, KaKa shows a matching path under its name and leaves the switch alone. Press **Esc** to
    clear the search and restore the previous expansion state. The search lasts only for this dialog.
 
+   The **Active only** switch beside the search keeps just the entries that are on, with the
+   groups leading to them, and counts how many are on. It combines with the search, never changes
+   a switch and lasts only for this dialog. Expand a group as usual to see the active entries
+   inside it.
+
    The header says which process Cheat Engine is attached to. If the companion stops sending updates,
    KaKa pauses the controls until fresh data arrives. Actions you try while disconnected are not queued.
    If a switch fails (for example after a game update), KaKa shows Cheat Engine's reason and the

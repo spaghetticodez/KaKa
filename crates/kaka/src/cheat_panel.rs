@@ -43,6 +43,8 @@ struct Panel {
     content: gtk::Stack,
     group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
+    active_toggle: gtk::ToggleButton,
+    counter: gtk::Label,
     tree: RefCell<Option<Tree>>,
     before_search: RefCell<HashMap<u32, bool>>,
     rows: RefCell<Vec<gtk::Widget>>,
@@ -75,6 +77,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         ("empty", tr!("emptyCheats")),
         ("missing", tr!("noMatchingCheats")),
         ("invalid", tr!("invalidCheatTree")),
+        ("noactive", tr!("noActiveCheats")),
     ] {
         let status = adw::StatusPage::builder().title(title).build();
         content.add_named(&status, Some(name));
@@ -89,13 +92,27 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     let hint = tr!("searchCheats");
     let search = gtk::SearchEntry::builder()
         .placeholder_text(&hint)
+        .hexpand(true)
+        .build();
+    search.update_property(&[gtk::accessible::Property::Label(&hint)]);
+    search.set_tooltip_text(Some(&format!("{hint} (Ctrl+F)")));
+    let active_toggle = gtk::ToggleButton::builder()
+        .label(tr!("activeOnly"))
+        .valign(gtk::Align::Center)
+        .build();
+    let counter = gtk::Label::builder().valign(gtk::Align::Center).build();
+    counter.add_css_class("dim-label");
+    let bar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
         .margin_start(12)
         .margin_end(12)
         .margin_bottom(8)
         .build();
-    search.update_property(&[gtk::accessible::Property::Label(&hint)]);
-    search.set_tooltip_text(Some(&format!("{hint} (Ctrl+F)")));
-    toolbar.add_top_bar(&search);
+    bar.append(&search);
+    bar.append(&active_toggle);
+    bar.append(&counter);
+    toolbar.add_top_bar(&bar);
     let history_warning = adw::Banner::new(&tr!("cheatsHistoryInvalid"));
     // Hide the whole widget so its accessible name is absent until a send fails.
     history_warning.set_visible(false);
@@ -117,6 +134,8 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         content,
         group,
         search: search.clone(),
+        active_toggle: active_toggle.clone(),
+        counter: counter.clone(),
         tree: RefCell::new(Some(Tree::default())),
         before_search: RefCell::default(),
         rows: RefCell::default(),
@@ -132,8 +151,16 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         last_ack: Cell::new(0),
     });
     let weak = Rc::downgrade(&panel);
+    let weak_toggle = weak.clone();
     search.connect_changed(move |_| {
         if let Some(panel) = weak.upgrade()
+            && panel.open.get()
+        {
+            panel.filter();
+        }
+    });
+    active_toggle.connect_toggled(move |_| {
+        if let Some(panel) = weak_toggle.upgrade()
             && panel.open.get()
         {
             panel.filter();
@@ -207,6 +234,7 @@ impl Panel {
                 self.content.set_visible_child_name("disconnected");
             }
             self.group.set_sensitive(false);
+            self.set_counter(&[]);
             return;
         };
         let resumed = !self.connected_once.replace(true) || !self.group.is_sensitive();
@@ -231,9 +259,18 @@ impl Panel {
             self.rebuild(&state, shape);
         }
         let expansion_changed = self.update(&state);
-        if changed || resumed || expansion_changed {
+        // Active states change on their own (one-shot scripts switch off after
+        // they run), so re-filter on every poll while the view is on.
+        if changed || resumed || expansion_changed || self.active_toggle.is_active() {
             self.filter();
         }
+        let mask = self
+            .tree
+            .borrow()
+            .as_ref()
+            .map(|tree| self.active_mask(tree))
+            .unwrap_or_default();
+        self.set_counter(&mask);
         self.report_errors(&state);
     }
 
@@ -248,7 +285,10 @@ impl Panel {
         };
         let query = self.search.text();
         let searching = !query.trim().is_empty();
-        let hits = tree.filter(&query);
+        let active_only = self.active_toggle.is_active();
+        let mask = active_only.then(|| self.active_mask(tree));
+        let active_count = mask.iter().flatten().filter(|on| **on).count();
+        let hits = tree.filter(&query, mask.as_deref());
         let rows = self.rows.borrow();
         let mut saved = self.before_search.borrow_mut();
         self.updating.set(true);
@@ -282,11 +322,44 @@ impl Panel {
         self.updating.set(false);
         self.content.set_visible_child_name(if rows.is_empty() {
             "empty"
+        } else if active_only && active_count == 0 {
+            "noactive"
         } else if hits.iter().all(Option::is_none) {
             "missing"
         } else {
             "controls"
         });
+    }
+
+    /// Effective on/off state per row, read from the widgets so a pending
+    /// command keeps the user's choice. Rows without a switch (plain groups)
+    /// are never on.
+    fn active_mask(&self, tree: &Tree) -> Vec<bool> {
+        let live = self.live.borrow();
+        tree.0
+            .iter()
+            .map(|node| match live.get(&node.id) {
+                Some(Live::Switch(row)) => row.is_active(),
+                Some(Live::Expander(row)) => row.enables_expansion(),
+                Some(Live::Value { freeze, .. }) | Some(Live::Choice { freeze, .. }) => {
+                    freeze.is_active()
+                }
+                None => false,
+            })
+            .collect()
+    }
+
+    /// "N active" beside the toggle; empty while no valid table is shown.
+    fn set_counter(&self, mask: &[bool]) {
+        let text = if mask.is_empty() {
+            String::new()
+        } else {
+            let count = mask.iter().filter(|on| **on).count();
+            tr!("activeCount", count = count.to_string())
+        };
+        if self.counter.text().as_str() != text {
+            self.counter.set_text(&text);
+        }
     }
 
     fn clear_rows(&self) {

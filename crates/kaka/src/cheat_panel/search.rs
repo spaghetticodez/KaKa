@@ -65,12 +65,16 @@ impl Tree {
     }
 
     // Per row: hidden, or the index to reveal (self or a matching descendant).
-    pub fn filter(&self, query: &str) -> Vec<Option<usize>> {
+    // With `active` (Some), only those rows start a match; the ancestors of a
+    // match stay visible as paths, but an inactive row never shows on its own.
+    pub fn filter(&self, query: &str, active: Option<&[bool]>) -> Vec<Option<usize>> {
         let query = glib::casefold(query.trim());
         let mut visible = vec![None; self.0.len()];
         for (i, node) in self.0.iter().enumerate() {
-            if node.parent.is_some_and(|p| visible[p].is_some())
-                || node.folded.contains(query.as_str())
+            let allowed = active.is_none_or(|a| a[i]);
+            if allowed
+                && (node.parent.is_some_and(|p| visible[p].is_some())
+                    || node.folded.contains(query.as_str()))
             {
                 visible[i] = Some(i);
             }
@@ -129,7 +133,7 @@ mod tests {
             })
             .collect();
         let tree = Tree::new(&shape).unwrap();
-        let hits = tree.filter("level 999");
+        let hits = tree.filter("level 999", None);
         assert_eq!(hits.len(), 1000);
         assert_eq!(
             tree.path(&shape, 997, hits[997].unwrap()),
@@ -151,7 +155,7 @@ mod tests {
         .unwrap();
         let tree = Tree::new(&state.shape()).unwrap();
         let visible = |query| {
-            tree.filter(query)
+            tree.filter(query, None)
                 .into_iter()
                 .enumerate()
                 .filter_map(|(i, hit)| hit.map(|_| tree.0[i].id))
@@ -164,5 +168,62 @@ mod tests {
         assert_eq!(visible("  "), [1, 2, 3, 4, 5, 6]);
         assert!(visible("987").is_empty());
         assert!(visible("3").is_empty());
+    }
+
+    fn fixture_tree() -> Tree {
+        let state = parse_state(concat!(
+            "KAKA-CE 1\nack\t0\n",
+            "rec\t1\t-1\t14\t0\t1\t\tPlayer\n",
+            "rec\t2\t1\t11\t1\t0\t\tAmmo\n",
+            "rec\t3\t1\t2\t0\t0\t100\tGold\n",
+            "rec\t4\t-1\t11\t0\t0\t\tSpeed\nEND\n"
+        ))
+        .unwrap();
+        Tree::new(&state.shape()).unwrap()
+    }
+
+    fn visible_ids(tree: &Tree, query: &str, active: Option<&[bool]>) -> Vec<u32> {
+        tree.filter(query, active)
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, hit)| hit.map(|_| tree.0[i].id))
+            .collect()
+    }
+
+    #[test]
+    fn active_only_keeps_active_rows_and_their_ancestors() {
+        let tree = fixture_tree();
+        // Preorder: Player, Ammo, Gold, Speed. Only Ammo is on.
+        let mask = [false, true, false, false];
+        assert_eq!(visible_ids(&tree, "", Some(&mask)), [1, 2]);
+        assert_eq!(visible_ids(&tree, "", None), [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn active_only_combines_with_the_search_query() {
+        let tree = fixture_tree();
+        let mask = [false, true, false, false];
+        // "speed" matches only the off row: hidden while filtering.
+        assert!(visible_ids(&tree, "speed", Some(&mask)).is_empty());
+        assert_eq!(visible_ids(&tree, "speed", None), [4]);
+        // "ammo" matches the on row; its group stays as a path.
+        assert_eq!(visible_ids(&tree, "ammo", Some(&mask)), [1, 2]);
+    }
+
+    #[test]
+    fn a_matching_group_shows_only_its_active_children() {
+        let state = parse_state(concat!(
+            "KAKA-CE 1\nack\t0\n",
+            "rec\t1\t-1\t14\t0\t1\t\tWeapons\n",
+            "rec\t2\t1\t11\t1\t0\t\tRifle\n",
+            "rec\t3\t2\t2\t0\t0\t30\tAmmo count\n",
+            "rec\t4\t2\t11\t1\t0\t\tBurst\nEND\n"
+        ))
+        .unwrap();
+        let tree = Tree::new(&state.shape()).unwrap();
+        // Preorder: Weapons, Rifle, Ammo count, Burst.
+        let mask = [false, true, false, true];
+        // Rifle matches; Burst is its on child; the off value stays hidden.
+        assert_eq!(visible_ids(&tree, "rifle", Some(&mask)), [1, 2, 4]);
     }
 }

@@ -1,0 +1,31 @@
+name: Dependency audit
+on:
+  push:
+    branches: [master]
+  pull_request:
+  schedule:
+    # Check newly published advisories even when Cargo.lock has not changed.
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: RustSec
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2
+        with:
+          tool: cargo-audit@0.23.0
+          checksum: true
+          fallback: none
+      # Do not let a PR's .cargo/audit.toml suppress advisories.
+      - name: Audit locked dependencies against RustSec
+        working-directory: ${{ runner.temp }}
+        run: cargo-audit audit --file "$GITHUB_WORKSPACE/Cargo.lock"

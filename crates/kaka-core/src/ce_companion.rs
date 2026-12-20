@@ -87,13 +87,19 @@ pub fn attach_candidates(processes: &[ProcessInfo], compat_data_path: &str) -> V
 }
 
 /// Where the companion of one entry lives: `<state>/kaka/ce/<id>`.
-/// Ids are 16 hex digits or `lala-<digits>`; anything else is filtered.
+/// Preserve normal IDs. Encode unusual imports in a separate namespace so
+/// stripping punctuation cannot merge two entries' command queues.
 pub fn companion_dir(state_root: &Path, entry_id: &str) -> PathBuf {
-    let id: String = entry_id
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'))
-        .collect();
-    state_root.join("ce").join(id)
+    let root = state_root.join("ce");
+    if !entry_id.is_empty()
+        && entry_id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return root.join(entry_id);
+    }
+    let hex: String = entry_id.bytes().map(|b| format!("{b:02x}")).collect();
+    root.join(format!("~{hex}"))
 }
 
 /// The companion script. Paths are host paths; Cheat Engine sees them via `Z:`.
@@ -127,7 +133,18 @@ fn companion_table(lua: &str) -> String {
 /// Resets the entry's companion folder (mode 0700) and writes `companion.CT`.
 /// Returns the path to pass to Cheat Engine.
 pub fn write_companion(dir: &Path, table: &str, candidates: &[String]) -> io::Result<PathBuf> {
-    fs::create_dir_all(dir)?;
+    use std::os::unix::fs::DirBuilderExt;
+
+    // Check ce/ before creating anything below it, then the entry before chmod or reset.
+    for path in dir.parent().into_iter().chain([dir]) {
+        fs::DirBuilder::new()
+            .recursive(true)
+            .mode(0o700)
+            .create(path)?;
+        if !fs::symlink_metadata(path)?.is_dir() {
+            return Err(io::Error::other("expected a real companion directory"));
+        }
+    }
     fs::set_permissions(dir, fs::Permissions::from_mode(0o700))?;
     for stale in ["state.tsv", "state.tmp", "commands.tsv"] {
         match fs::remove_file(dir.join(stale)) {
@@ -137,7 +154,10 @@ pub fn write_companion(dir: &Path, table: &str, candidates: &[String]) -> io::Re
     }
     let lua = companion_lua(table, &dir.to_string_lossy(), candidates, "\\");
     let path = dir.join("companion.CT");
-    fs::write(&path, companion_table(&lua))?;
+    // Replace the directory entry, never truncate a linked file in place.
+    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+    io::Write::write_all(&mut tmp, companion_table(&lua).as_bytes())?;
+    tmp.persist(&path)?;
     Ok(path)
 }
 
@@ -178,15 +198,56 @@ mod tests {
     }
 
     #[test]
-    fn companion_dir_keeps_only_safe_characters() {
-        assert_eq!(
-            companion_dir(Path::new("/s"), "../a b/c"),
-            Path::new("/s/ce/abc")
-        );
+    fn companion_dirs_are_distinct_children_even_for_imported_ids() {
+        let root = Path::new("/s");
+        let mut paths = std::collections::HashSet::new();
+        for id in ["abc", "../a b/c", "a/bc", "..", "", "/", "~2f", "ä"] {
+            let path = companion_dir(root, id);
+            assert_eq!(path.parent(), Some(Path::new("/s/ce")));
+            assert!(paths.insert(path), "collision for {id:?}");
+        }
+        assert_eq!(companion_dir(root, "abc"), Path::new("/s/ce/abc"));
         assert_eq!(
             companion_dir(Path::new("/s"), "lala-123"),
             Path::new("/s/ce/lala-123")
         );
+    }
+
+    #[test]
+    fn generation_replaces_links_without_writing_through_them() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = companion_dir(tmp.path(), "abc");
+        fs::create_dir_all(&dir).unwrap();
+        let original = tmp.path().join("original.CT");
+        fs::write(&original, "keep").unwrap();
+        let path = dir.join("companion.CT");
+        std::os::unix::fs::symlink(&original, &path).unwrap();
+        write_companion(&dir, "/t/game.CT", &[]).unwrap();
+        assert!(fs::read_to_string(&original).unwrap() == "keep");
+        assert!(fs::symlink_metadata(path).unwrap().is_file());
+    }
+
+    #[test]
+    fn generation_refuses_redirected_directories_before_reset() {
+        for redirect_root in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = companion_dir(tmp.path(), "abc");
+            let link = if redirect_root {
+                dir.parent().unwrap()
+            } else {
+                &dir
+            };
+            let outside = tmp.path().join("outside");
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            fs::create_dir(&outside).unwrap();
+            std::os::unix::fs::symlink(&outside, link).unwrap();
+            fs::create_dir_all(&dir).unwrap();
+            let state = dir.join("state.tsv");
+            fs::write(&state, "keep").unwrap();
+            assert!(write_companion(&dir, "/t/game.CT", &[]).is_err());
+            assert_eq!(fs::read_to_string(state).unwrap(), "keep");
+            assert!(!dir.join("companion.CT").exists());
+        }
     }
 
     #[test]

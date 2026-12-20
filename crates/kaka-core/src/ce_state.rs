@@ -2,9 +2,11 @@
 //! `state.tsv`, rewritten by the companion every 0.5 s, and `commands.tsv`,
 //! appended by KaKa. Tab-separated; values never contain tabs or newlines.
 
+use rustix::fs::{Mode, OFlags, open};
 use std::collections::HashMap;
-use std::fs::{self, OpenOptions};
+use std::fs::File;
 use std::io::{self, Write};
+use std::os::unix::fs::MetadataExt;
 use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -220,13 +222,31 @@ fn history_sequence(text: &str) -> Option<u64> {
     Some(last)
 }
 
+// Do not follow links or block a worker on a named pipe.
+fn exchange_file(path: &Path, flags: OFlags) -> io::Result<File> {
+    let flags = flags | OFlags::CLOEXEC | OFlags::NOFOLLOW | OFlags::NONBLOCK;
+    let file = File::from(open(path, flags, Mode::RUSR | Mode::WUSR)?);
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(io::Error::other("expected a private companion file"));
+    }
+    Ok(file)
+}
+
 /// Append after both queued and acknowledged commands, even if the file was lost.
 pub fn send(dir: &Path, command: &Command) -> io::Result<u64> {
     let _guard = SEND.lock().unwrap_or_else(|p| p.into_inner());
     let path = dir.join("commands.tsv");
-    let last = match fs::read_to_string(&path) {
-        Ok(text) => history_sequence(&text).ok_or_else(invalid_history)?,
-        Err(e) if e.kind() == io::ErrorKind::NotFound => 0,
+    // Append to the same file we validated, or exclusively create a new one.
+    let (history, last) = match exchange_file(&path, OFlags::RDWR | OFlags::APPEND) {
+        Ok(file) => {
+            let text = io::read_to_string(&file)?;
+            (
+                Some(file),
+                history_sequence(&text).ok_or_else(invalid_history)?,
+            )
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => (None, 0),
         Err(e) => return Err(e),
     };
     // Recheck on the worker, not just at the panel's last refresh. Never queue
@@ -245,7 +265,13 @@ pub fn send(dir: &Path, command: &Command) -> io::Result<u64> {
     let line = command
         .to_line(seq)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "tab or line break in value"))?;
-    let mut file = OpenOptions::new().create(true).append(true).open(&path)?;
+    let mut file = match history {
+        Some(file) => file,
+        None => exchange_file(
+            &path,
+            OFlags::CREATE | OFlags::EXCL | OFlags::WRONLY | OFlags::APPEND,
+        )?,
+    };
     // One write per line: the companion only reads complete lines.
     file.write_all(line.as_bytes())?;
     Ok(seq)
@@ -253,20 +279,18 @@ pub fn send(dir: &Path, command: &Command) -> io::Result<u64> {
 
 /// The companion's last complete state, if it wrote one recently.
 pub fn read_state(dir: &Path) -> Option<CeState> {
-    let path = dir.join("state.tsv");
-    let age = fs::metadata(&path)
-        .and_then(|m| m.modified())
-        .ok()
-        .and_then(|t| SystemTime::now().duration_since(t).ok())?;
-    if age > STALE_AFTER {
+    let file = exchange_file(&dir.join("state.tsv"), OFlags::RDONLY).ok()?;
+    let modified = file.metadata().ok()?.modified().ok()?;
+    if SystemTime::now().duration_since(modified).ok()? > STALE_AFTER {
         return None;
     }
-    parse_state(&fs::read_to_string(path).ok()?)
+    parse_state(&io::read_to_string(file).ok()?)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     const SAMPLE: &str = "KAKA-CE 1\nattached\t4242\tGame-Win64-Shipping.exe\nack\t2\n\
 rec\t0\t-1\t14\t0\t1\t\tPlayer\nrec\t1\t0\t11\t1\t0\t<script>\tInfinite ammo\n\
@@ -358,6 +382,24 @@ err\t2\tno entry 99\nEND\n";
         assert_eq!(parse_state(&SAMPLE.replace("KAKA-CE 1", "KAKA-CE 2")), None);
         assert_eq!(parse_state(&SAMPLE.replace("ack\t2", "ack\tx")), None);
         assert_eq!(parse_state(""), None);
+    }
+
+    #[test]
+    fn redirected_exchange_files_cannot_authorize_or_receive_commands() {
+        for name in ["commands.tsv", "state.tsv"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let dir = tmp.path();
+            fs::write(dir.join("state.tsv"), SAMPLE).unwrap();
+            fs::write(dir.join("commands.tsv"), "1\ton\t1\n").unwrap();
+            let original = dir.join("original");
+            fs::rename(dir.join(name), &original).unwrap();
+            std::os::unix::fs::symlink(&original, dir.join(name)).unwrap();
+            assert!(send(dir, &Command::Off(1)).is_err(), "{name}");
+            assert_eq!(
+                fs::read_to_string(dir.join("commands.tsv")).unwrap(),
+                "1\ton\t1\n"
+            );
+        }
     }
 
     #[test]

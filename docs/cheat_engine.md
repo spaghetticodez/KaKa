@@ -53,7 +53,9 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    The **Active only** switch beside the search keeps just the entries that are on, with the
    groups leading to them, and counts how many are on. It combines with the search, never changes
    a switch and lasts only for this dialog. Expand a group as usual to see the active entries
-   inside it.
+   inside it. The counter counts entries that are on; a group shown only as the path to one is
+   not counted. Switching an entry off while the view is on removes it from the view — turn the
+   view off, or use Cheat Engine, to switch it back on.
 
    The header says which process Cheat Engine is attached to. If the companion stops sending updates,
    KaKa pauses the controls until fresh data arrives. Actions you try while disconnected are not queued.

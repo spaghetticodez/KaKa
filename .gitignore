@@ -9,3 +9,7 @@
 
 # Logs
 *.log
+
+# Opt-in GUI check (tools/active_view_check.py imports tools/atspi.py)
+__pycache__/
+*.pyc

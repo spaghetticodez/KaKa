@@ -100,18 +100,27 @@ mod tests {
         let _guard = test_lock();
         set_locale("de");
         let de = crate::tr!("launched", name = "/a b.exe");
+        let de_count = crate::tr!("activeCount", count = "3".to_string());
         set_locale("zh");
         let zh = crate::tr!("launched", name = "/a b.exe");
+        let zh_count = crate::tr!("activeCount", count = "3".to_string());
         set_locale("en");
         assert_eq!(
             crate::tr!("launched", name = "/a b.exe"),
             "Trainer started: /a b.exe"
+        );
+        assert_eq!(
+            crate::tr!("activeCount", count = "3".to_string()),
+            "3 active"
         );
         for text in [&de, &zh] {
             assert!(
                 text.contains("/a b.exe") && !text.contains('\u{2068}'),
                 "{text}"
             );
+        }
+        for text in [&de_count, &zh_count] {
+            assert!(text.contains('3') && !text.contains('\u{2068}'), "{text}");
         }
         assert_ne!(de, zh);
     }

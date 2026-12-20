@@ -57,6 +57,15 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
    not counted. Switching an entry off while the view is on removes it from the view — turn the
    view off, or use Cheat Engine, to switch it back on.
 
+   **Favourites** — click the star on a row to bookmark it, or star a group to include its
+   contents. The star beside **Active only** filters the list. Combine it with search and
+   **Active only** to narrow the results. Starring never activates a cheat or saves a value.
+
+   KaKa remembers favourites locally in `favourites.json` in its data folder, by table file
+   path, row names and types, including parent groups. Renumbering records is fine. If a row
+   disappears or its path becomes ambiguous, KaKa lists it as unavailable instead of guessing.
+   Moving the table to a different file path starts a separate set of favourites.
+
    **Expand all** and **Collapse all** open or close every group that can open. A group whose
    script is off stays closed, and neither button changes a switch or sends a command. A search
    still opens the groups that lead to a match; clearing it keeps the expansion these buttons set.

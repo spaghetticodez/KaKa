@@ -91,7 +91,7 @@ mod tests {
         ] {
             assert!(en.contains(key), "missing {key}");
         }
-        assert_eq!(en.len(), 103);
+        assert_eq!(en.len(), 109);
         for locale in ["de", "zh"] {
             assert_eq!(keys(locale), en, "{locale}");
         }

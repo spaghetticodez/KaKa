@@ -21,7 +21,9 @@ const STALE_AFTER: Duration = Duration::from_secs(3);
 /// How long a command may wait for its ack (a restarted Cheat Engine never acks).
 pub const PENDING_FOR: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum RecordKind {
     Group,
     /// Auto Assembler script: a switch.

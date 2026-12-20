@@ -2,7 +2,10 @@
 //! Engine companion (`kaka_core::ce_state`). Every text comes from the table,
 //! so no row interprets Pango markup.
 
+mod favourites;
 mod search;
+
+use favourites::Stars;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -44,6 +47,7 @@ struct Panel {
     group: adw::PreferencesGroup,
     search: gtk::SearchEntry,
     active_toggle: gtk::ToggleButton,
+    stars: Stars,
     expand_all: gtk::Button,
     collapse_all: gtk::Button,
     counter: gtk::Label,
@@ -92,6 +96,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         ("missing", tr!("noMatchingCheats")),
         ("invalid", tr!("invalidCheatTree")),
         ("noactive", tr!("noActiveCheats")),
+        ("nostars", tr!("noFavourites")),
     ] {
         let status = adw::StatusPage::builder().title(title).build();
         content.add_named(&status, Some(name));
@@ -128,9 +133,12 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     bar.append(&search);
     bar.append(&expand_all);
     bar.append(&collapse_all);
+    let stars = Stars::new();
+    bar.append(&stars.toggle);
     bar.append(&active_toggle);
     bar.append(&counter);
     toolbar.add_top_bar(&bar);
+    toolbar.add_top_bar(&stars.warning);
     let history_warning = adw::Banner::new(&tr!("cheatsHistoryInvalid"));
     // Hide the whole widget so its accessible name is absent until a send fails.
     history_warning.set_visible(false);
@@ -152,6 +160,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         content,
         group,
         search: search.clone(),
+        stars,
         active_toggle: active_toggle.clone(),
         expand_all: expand_all.clone(),
         collapse_all: collapse_all.clone(),
@@ -171,6 +180,15 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         last_ack: Cell::new(0),
     });
     let weak = Rc::downgrade(&panel);
+    panel.load_stars(None);
+    let weak_star = weak.clone();
+    panel.stars.toggle.connect_toggled(move |_| {
+        if let Some(panel) = weak_star.upgrade()
+            && panel.open.get()
+        {
+            panel.filter();
+        }
+    });
     let weak_toggle = weak.clone();
     let weak_expand = weak.clone();
     let weak_collapse = weak.clone();
@@ -324,10 +342,20 @@ impl Panel {
             return;
         };
         let query = self.search.text();
-        let searching = !query.trim().is_empty();
+        let favourites = self.stars.toggle.is_active();
+        let searching = favourites || !query.trim().is_empty();
         let active_only = self.active_toggle.is_active();
-        let mask = active_only.then(|| self.active_mask(tree));
+        let mut mask = active_only.then(|| self.active_mask(tree));
         let active_count = mask.iter().flatten().filter(|on| **on).count();
+        if favourites {
+            let mut starred = self.stars.mask(tree);
+            if let Some(active) = mask {
+                for (star, on) in starred.iter_mut().zip(active) {
+                    *star &= on;
+                }
+            }
+            mask = Some(starred);
+        }
         let hits = tree.filter(&query, mask.as_deref());
         let rows = self.rows.borrow();
         let mut saved = self.before_search.borrow_mut();
@@ -362,6 +390,8 @@ impl Panel {
         self.updating.set(false);
         self.content.set_visible_child_name(if rows.is_empty() {
             "empty"
+        } else if favourites && self.stars.empty() {
+            "nostars"
         } else if active_only && active_count == 0 {
             "noactive"
         } else if hits.iter().all(Option::is_none) {
@@ -439,6 +469,7 @@ impl Panel {
                 }
             }
         }
+        self.stars.clear();
         self.rows.borrow_mut().clear();
         self.live.borrow_mut().clear();
     }
@@ -446,6 +477,9 @@ impl Panel {
     fn rebuild(self: &Rc<Self>, state: &CeState, shape: Shape) {
         self.updating.set(true);
         self.clear_rows();
+        // Pending choices lived in the discarded widgets. Initialise their
+        // replacements from the new snapshot, not the widgets' default values.
+        self.pending.take();
         let tree = Tree::new(&shape);
         // A shape change may remove groups while the search is active.
         let mut saved = self.before_search.take();
@@ -466,6 +500,8 @@ impl Panel {
                 }
                 rows.push(row);
             }
+            drop(rows);
+            self.build_stars(tree, &shape);
         }
         *self.tree.borrow_mut() = tree;
         *self.shape.borrow_mut() = shape;
@@ -488,7 +524,7 @@ impl Panel {
                     }
                     panel.switch(id, r.enables_expansion());
                     // A deliberate toggle changes the row before the next snapshot.
-                    if !panel.search.text().is_empty() {
+                    if !panel.search.text().is_empty() || panel.stars.toggle.is_active() {
                         panel.filter();
                     }
                 });

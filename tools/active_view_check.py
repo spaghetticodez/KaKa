@@ -87,6 +87,8 @@ def run(binary, backend):
         drive("text", "entry", "Search cheats", text)
 
     def key(*args):
+        focused = json.loads(s.check_output(['hyprctl', 'activewindow', '-j']))
+        assert focused.get('pid') == pid, 'Refusing to send keys to another window'
         s.run(["wtype", *args], check=True, env=env, timeout=4)
         time.sleep(0.35)
 
@@ -123,6 +125,45 @@ def run(binary, backend):
         assert 'Inf ammo' in opened and 'Gold' in opened and 'Secret' not in opened, opened[:2200]
         assert "'Locked' ON" not in drive('states')
         assert cmd.read_bytes() == initial
+        # Stars are local bookmarks. Neither the row button nor filters send a command.
+        drive('click', 'toggle button', 'Favourite Gold')
+        check('Gold')
+        assert 'Gold' in (data / 'favourites.json').read_text()
+        drive('click-deepest', 'button', 'Close')
+        time.sleep(0.6)
+        bus.call_sync(
+            owner, '/io/github/spaghetticodez/kaka/window/1', 'org.gtk.Actions', 'Activate',
+            GLib.Variant('(sava{sv})', ('cheats', [GLib.Variant('s', 'abc123')], {})),
+            None, 0, 3000, None)
+        time.sleep(0.9)
+        drive('click', 'toggle button', 'Favourites')
+        check('Gold', 'Inf ammo')
+        query('player')
+        check('Gold', 'Speed')
+        drive('click', 'toggle button', 'Active only')
+        check('No matching cheats', 'Gold')
+        drive('click', 'toggle button', 'Active only')
+        query('')
+        publish(base.replace('Gold', 'Gems'))
+        time.sleep(0.8)
+        check('Unavailable favourites', 'Gems')
+        publish(base + rec(7, 'Gold', 1, 2))
+        time.sleep(0.8)
+        check('Unavailable favourites', 'Favourite Gold')
+        publish(base.replace('rec\t3\t', 'rec\t30\t'))
+        time.sleep(0.8)
+        check('Gold', 'Unavailable favourites')
+        drive('click', 'toggle button', 'Favourite Gold')
+        check('No favourites yet', 'Gold')
+        drive('click', 'toggle button', 'Favourites')
+        drive('click', 'toggle button', 'Favourite Player')
+        check('Player')
+        drive('click', 'toggle button', 'Favourites')
+        check('Gold', 'Speed')
+        check('Inf ammo', 'Locked')
+        drive('click', 'toggle button', 'Favourite Player')
+        check('No favourites yet', 'Player')
+        drive('click', 'toggle button', 'Favourites')
         drive('click', 'button', 'Collapse all')
         check('Player', 'Inf ammo')
         assert 'Secret' not in drive('dump')

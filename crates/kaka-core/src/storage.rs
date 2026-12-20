@@ -49,6 +49,10 @@ pub struct Protection {
     pub config: bool,
 }
 
+/// Root-to-row labels and types, never IDs, live values or switch states.
+pub type Favourite = Vec<(crate::ce_state::RecordKind, String)>;
+pub type Favourites = std::collections::BTreeSet<Favourite>;
+
 pub struct LocalStorage {
     data_dir: PathBuf,
     legacy_dir: PathBuf,
@@ -167,6 +171,43 @@ impl LocalStorage {
             }
             Access::Writable => {}
         }
+        self.replace_file(name, content)
+    }
+
+    /// One read/modify/write across all open panels. Only a genuinely absent
+    /// sidecar starts empty; never replace unreadable, malformed or linked data.
+    pub fn favourites(
+        &self,
+        table: &str,
+        change: Option<(Favourite, bool)>,
+    ) -> io::Result<Favourites> {
+        static LOCK: Mutex<()> = Mutex::new(());
+        let _guard = LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let name = "favourites.json";
+        let path = self.data_dir.join(name);
+        let mut tables: std::collections::BTreeMap<String, Favourites> =
+            match fs::symlink_metadata(&path) {
+                Ok(m) if m.is_file() => serde_json::from_slice(&fs::read(path)?)?,
+                Ok(_) => return Err(io::Error::other("expected a regular favourites file")),
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Default::default(),
+                Err(e) => return Err(e),
+            };
+        if let Some((key, starred)) = change {
+            let set = tables.entry(table.to_owned()).or_default();
+            if starred {
+                set.insert(key);
+            } else {
+                set.remove(&key);
+                if set.is_empty() {
+                    tables.remove(table);
+                }
+            }
+            self.replace_file(name, &serde_json::to_string_pretty(&tables)?)?;
+        }
+        Ok(tables.remove(table).unwrap_or_default())
+    }
+
+    fn replace_file(&self, name: &str, content: &str) -> io::Result<()> {
         let dir = self.dir()?;
         let mut tmp = NamedTempFile::new_in(dir)?;
         tmp.write_all(content.as_bytes())?;
@@ -381,6 +422,30 @@ mod tests {
                 .iter()
                 .any(|n| n.starts_with("library.json.corrupt-"))
         );
+    }
+
+    #[test]
+    fn favourites_survive_reopening_and_do_not_replace_invalid_data() {
+        let d = dirs();
+        let key = vec![(crate::ce_state::RecordKind::Script, "Ammo".to_owned())];
+        let store = storage(&d);
+        let path = store.data_dir().join("favourites.json");
+        assert!(store.favourites("a", None).unwrap().is_empty());
+        assert!(!path.exists());
+        store.favourites("a", Some((key.clone(), true))).unwrap();
+        assert!(storage(&d).favourites("a", None).unwrap().contains(&key));
+        assert!(store.favourites("b", None).unwrap().is_empty());
+        store.favourites("b", Some((key.clone(), true))).unwrap();
+        assert!(
+            store
+                .favourites("a", Some((key.clone(), false)))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(store.favourites("b", None).unwrap().contains(&key));
+        fs::write(&path, "broken").unwrap();
+        assert!(store.favourites("b", Some((key, false))).is_err());
+        assert_eq!(fs::read_to_string(path).unwrap(), "broken");
     }
 
     #[test]

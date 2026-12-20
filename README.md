@@ -49,7 +49,9 @@ Since 2.0 it uses Rust, GTK4 and libadwaita. Libraries and settings from the Flu
 Cheat Engine tables. Filtering does not change library order.
 
 **Find a cheat** — inside **Cheats**, press **Ctrl+F** to search entry names. Matching groups
-show their contents. Search never turns on a script. Press **Esc** to clear the search.
+show their contents. Star a row or group to save it for that table. The **Favourites** star beside
+**Active only** filters your bookmarks. Neither starring nor searching activates a cheat.
+Press **Esc** to clear the search.
 **Active only** beside the search keeps just the entries that are on and counts them; it
 combines with the search and never changes a switch.
 

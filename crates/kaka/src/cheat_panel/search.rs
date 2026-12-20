@@ -70,12 +70,13 @@ impl Tree {
     pub fn filter(&self, query: &str, active: Option<&[bool]>) -> Vec<Option<usize>> {
         let query = glib::casefold(query.trim());
         let mut visible = vec![None; self.0.len()];
+        // A matching group's name still qualifies descendants when the group
+        // itself is neither active nor starred.
+        let mut matched = vec![false; self.0.len()];
         for (i, node) in self.0.iter().enumerate() {
-            let allowed = active.is_none_or(|a| a[i]);
-            if allowed
-                && (node.parent.is_some_and(|p| visible[p].is_some())
-                    || node.folded.contains(query.as_str()))
-            {
+            matched[i] =
+                node.parent.is_some_and(|p| matched[p]) || node.folded.contains(query.as_str());
+            if matched[i] && active.is_none_or(|a| a[i]) {
                 visible[i] = Some(i);
             }
         }
@@ -194,6 +195,13 @@ mod tests {
             .enumerate()
             .filter_map(|(i, hit)| hit.map(|_| tree.0[i].id))
             .collect()
+    }
+
+    #[test]
+    fn searching_a_parent_keeps_allowed_children_even_if_parent_is_filtered() {
+        let tree = fixture_tree();
+        let mask = [false, false, true, false];
+        assert_eq!(visible_ids(&tree, "player", Some(&mask)), [1, 3]);
     }
 
     #[test]

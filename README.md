@@ -48,6 +48,9 @@ Since 2.0 it uses Rust, GTK4 and libadwaita. Libraries and settings from the Flu
 **Esc** in the search field to clear the filter. **EXE** marks standalone trainers and **CT** marks
 Cheat Engine tables. Filtering does not change library order.
 
+**Find a cheat** — inside **Cheats**, press **Ctrl+F** to search entry names. Matching groups
+show their contents. Search never turns on a script. Press **Esc** to clear the search.
+
 **Check setup** — choose **⋮ → Check setup** on a card to see the running game, prefix and Proton
 script, or the first problem to fix. This does not start anything, generate a companion, write a log
 or reorder the library. It cannot verify that a trainer is safe or matches your game version.

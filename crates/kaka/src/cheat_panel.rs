@@ -2,6 +2,8 @@
 //! Engine companion (`kaka_core::ce_state`). Every text comes from the table,
 //! so no row interprets Pango markup.
 
+mod search;
+
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -14,6 +16,7 @@ use kaka_core::model::TrainerEntry;
 
 use crate::tr;
 use crate::ui::Ui;
+use search::Tree;
 
 const REFRESH: Duration = Duration::from_millis(500);
 
@@ -39,6 +42,9 @@ struct Panel {
     history_warning: adw::Banner,
     content: gtk::Stack,
     group: adw::PreferencesGroup,
+    search: gtk::SearchEntry,
+    tree: RefCell<Option<Tree>>,
+    before_search: RefCell<HashMap<u32, bool>>,
     rows: RefCell<Vec<gtk::Widget>>,
     live: RefCell<HashMap<u32, Live>>,
     shape: RefCell<Shape>,
@@ -65,6 +71,14 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     page.add(&group);
     let content = gtk::Stack::new();
     content.add_named(&page, Some("controls"));
+    for (name, title) in [
+        ("empty", tr!("emptyCheats")),
+        ("missing", tr!("noMatchingCheats")),
+        ("invalid", tr!("invalidCheatTree")),
+    ] {
+        let status = adw::StatusPage::builder().title(title).build();
+        content.add_named(&status, Some(name));
+    }
     let disconnected = adw::StatusPage::builder()
         .icon_name("dialog-warning-symbolic")
         .title(tr!("cheatsDisconnected"))
@@ -72,6 +86,16 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     content.add_named(&disconnected, Some("disconnected"));
     let toolbar = adw::ToolbarView::new();
     toolbar.add_top_bar(&header);
+    let hint = tr!("searchCheats");
+    let search = gtk::SearchEntry::builder()
+        .placeholder_text(&hint)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_bottom(8)
+        .build();
+    search.update_property(&[gtk::accessible::Property::Label(&hint)]);
+    search.set_tooltip_text(Some(&format!("{hint} (Ctrl+F)")));
+    toolbar.add_top_bar(&search);
     let history_warning = adw::Banner::new(&tr!("cheatsHistoryInvalid"));
     // Hide the whole widget so its accessible name is absent until a send fails.
     history_warning.set_visible(false);
@@ -92,6 +116,9 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         history_warning,
         content,
         group,
+        search: search.clone(),
+        tree: RefCell::new(Some(Tree::default())),
+        before_search: RefCell::default(),
         rows: RefCell::default(),
         live: RefCell::default(),
         shape: RefCell::default(),
@@ -104,14 +131,39 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         errors_seen: Cell::new(0),
         last_ack: Cell::new(0),
     });
+    let weak = Rc::downgrade(&panel);
+    search.connect_changed(move |_| {
+        if let Some(panel) = weak.upgrade()
+            && panel.open.get()
+        {
+            panel.filter();
+        }
+    });
+    let keys = gtk::EventControllerKey::new();
+    let weak_dialog = dialog.downgrade();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        use gtk::gdk::{Key, ModifierType};
+        if key == Key::f && mods.contains(ModifierType::CONTROL_MASK) {
+            search.grab_focus();
+            search.select_region(0, -1);
+        } else if key == Key::Escape {
+            if !search.text().is_empty() {
+                search.set_text("");
+            } else if let Some(dialog) = weak_dialog.upgrade() {
+                dialog.close();
+            }
+        } else {
+            return glib::Propagation::Proceed;
+        }
+        glib::Propagation::Stop
+    });
+    dialog.add_controller(keys);
     {
-        // Row closures hold the panel and the panel holds the rows: break the
-        // cycle when the dialog closes.
         let panel = Rc::clone(&panel);
         dialog.connect_closed(move |_| {
             panel.open.set(false);
-            panel.live.borrow_mut().clear();
-            panel.rows.borrow_mut().clear();
+            panel.clear_rows();
         });
     }
     {
@@ -157,8 +209,7 @@ impl Panel {
             self.group.set_sensitive(false);
             return;
         };
-        self.connected_once.set(true);
-        self.content.set_visible_child_name("controls");
+        let resumed = !self.connected_once.replace(true) || !self.group.is_sensitive();
         self.group.set_sensitive(true);
         if state.ack < self.last_ack.get() {
             // A new Cheat Engine run: its sequence numbers start again.
@@ -175,33 +226,114 @@ impl Panel {
         };
         self.title.set_subtitle(&subtitle);
         let shape = state.shape();
-        if *self.shape.borrow() != shape {
+        let changed = *self.shape.borrow() != shape;
+        if changed {
             self.rebuild(&state, shape);
         }
-        self.update(&state);
+        let expansion_changed = self.update(&state);
+        if changed || resumed || expansion_changed {
+            self.filter();
+        }
         self.report_errors(&state);
     }
 
-    fn rebuild(self: &Rc<Self>, state: &CeState, shape: Shape) {
-        for row in self.rows.borrow_mut().drain(..) {
-            self.group.remove(&row);
+    fn filter(&self) {
+        if !self.connected_once.get() || !self.group.is_sensitive() {
+            return;
         }
-        self.live.borrow_mut().clear();
-        let rows: Vec<gtk::Widget> = state
-            .children(None)
-            .map(|record| self.row(state, record))
-            .collect();
-        for row in &rows {
-            self.group.add(row);
+        let tree = self.tree.borrow();
+        let Some(tree) = tree.as_ref() else {
+            self.content.set_visible_child_name("invalid");
+            return;
+        };
+        let query = self.search.text();
+        let searching = !query.trim().is_empty();
+        let hits = tree.filter(&query);
+        let rows = self.rows.borrow();
+        let mut saved = self.before_search.borrow_mut();
+        self.updating.set(true);
+        for (i, (node, row)) in tree.0.iter().zip(rows.iter()).enumerate() {
+            let hit = hits[i];
+            row.set_visible(hit.is_some());
+            let Some(expander) = row.downcast_ref::<adw::ExpanderRow>() else {
+                continue;
+            };
+            // Only expanded is presentation. Changing enable-expansion sends a command.
+            let mut subtitle = String::new();
+            if searching {
+                saved
+                    .entry(node.id)
+                    .or_insert_with(|| expander.is_expanded());
+                if let Some(target) = hit {
+                    if expander.enables_expansion() {
+                        expander.set_expanded(true);
+                    } else if target != i {
+                        let path = tree.path(&self.shape.borrow(), i, target);
+                        subtitle = tr!("inactiveCheatPath", path = path.as_str());
+                    }
+                }
+            } else if let Some(expanded) = saved.remove(&node.id)
+                && expander.enables_expansion()
+            {
+                expander.set_expanded(expanded);
+            }
+            expander.set_subtitle(&subtitle);
         }
-        *self.rows.borrow_mut() = rows;
-        *self.shape.borrow_mut() = shape;
+        self.updating.set(false);
+        self.content.set_visible_child_name(if rows.is_empty() {
+            "empty"
+        } else if hits.iter().all(Option::is_none) {
+            "missing"
+        } else {
+            "controls"
+        });
     }
 
-    fn row(self: &Rc<Self>, state: &CeState, record: &CeRecord) -> gtk::Widget {
+    fn clear_rows(&self) {
+        // Detach roots as well: row callbacks hold the panel, which owns the group.
+        if let Some(tree) = self.tree.borrow().as_ref() {
+            for (node, row) in tree.0.iter().zip(self.rows.borrow().iter()) {
+                if node.parent.is_none() {
+                    self.group.remove(row);
+                }
+            }
+        }
+        self.rows.borrow_mut().clear();
+        self.live.borrow_mut().clear();
+    }
+
+    fn rebuild(self: &Rc<Self>, state: &CeState, shape: Shape) {
+        self.updating.set(true);
+        self.clear_rows();
+        let tree = Tree::new(&shape);
+        // A shape change may remove groups while the search is active.
+        let mut saved = self.before_search.take();
+        if let Some(tree) = &tree {
+            let mut rows = self.rows.borrow_mut();
+            for node in &tree.0 {
+                let row = self.row(&state.records[node.source], node.branch);
+                if let Some(expanded) = saved.remove(&node.id) {
+                    self.before_search.borrow_mut().insert(node.id, expanded);
+                }
+                if let Some(parent) = node.parent {
+                    rows[parent]
+                        .downcast_ref::<adw::ExpanderRow>()
+                        .unwrap()
+                        .add_row(&row);
+                } else {
+                    self.group.add(&row);
+                }
+                rows.push(row);
+            }
+        }
+        *self.tree.borrow_mut() = tree;
+        *self.shape.borrow_mut() = shape;
+        self.updating.set(false);
+    }
+
+    fn row(self: &Rc<Self>, record: &CeRecord, branch: bool) -> gtk::Widget {
         let id = record.id;
-        let children: Vec<&CeRecord> = state.children(Some(id)).collect();
-        if record.kind == RecordKind::Group || !children.is_empty() {
+        if record.kind == RecordKind::Group || branch {
             let row = adw::ExpanderRow::builder()
                 .title(&record.description)
                 .use_markup(false)
@@ -210,14 +342,18 @@ impl Panel {
                 row.set_show_enable_switch(true);
                 let panel = Rc::clone(self);
                 row.connect_enable_expansion_notify(move |r| {
+                    if panel.updating.get() || !panel.open.get() {
+                        return;
+                    }
                     panel.switch(id, r.enables_expansion());
+                    // A deliberate toggle changes the row before the next snapshot.
+                    if !panel.search.text().is_empty() {
+                        panel.filter();
+                    }
                 });
                 self.live
                     .borrow_mut()
                     .insert(id, Live::Expander(row.clone()));
-            }
-            for child in children {
-                row.add_row(&self.row(state, child));
             }
             return row.upcast();
         }
@@ -283,8 +419,9 @@ impl Panel {
             .build();
         apply.add_css_class("flat");
         let submit: Rc<dyn Fn()> = {
-            let (panel, input) = (Rc::clone(self), input.clone());
+            let (panel, input) = (Rc::clone(self), input.downgrade());
             Rc::new(move || {
+                let Some(input) = input.upgrade() else { return };
                 let text = input.text().trim().to_owned();
                 if !text.is_empty() {
                     panel.send(id, Command::Set(id, text));
@@ -312,7 +449,8 @@ impl Panel {
 
     /// Applies the companion's state to the widgets without echoing commands
     /// back. Rows with an unacknowledged command keep the user's choice.
-    fn update(&self, state: &CeState) {
+    fn update(&self, state: &CeState) -> bool {
+        let mut changed = false;
         self.updating.set(true);
         let live = self.live.borrow();
         let pending = self.pending.borrow();
@@ -320,7 +458,10 @@ impl Panel {
             let waits = pending.waits(record.id);
             match live.get(&record.id) {
                 Some(Live::Switch(row)) if !waits => row.set_active(record.active),
-                Some(Live::Expander(row)) if !waits => row.set_enable_expansion(record.active),
+                Some(Live::Expander(row)) if !waits && row.enables_expansion() != record.active => {
+                    row.set_enable_expansion(record.active);
+                    changed = true;
+                }
                 Some(Live::Value { row, freeze }) => {
                     row.set_subtitle(&record.value);
                     if !waits {
@@ -341,6 +482,7 @@ impl Panel {
             }
         }
         self.updating.set(false);
+        changed
     }
 
     fn switch(self: &Rc<Self>, id: u32, on: bool) {

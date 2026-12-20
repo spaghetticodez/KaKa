@@ -45,6 +45,11 @@ KaKa never downloads Cheat Engine or tables, and never reads or writes game memo
      freeze the value,
    - values with a list of choices become a dropdown.
 
+   Press **Ctrl+F** in **Cheats** to search entry names, not values. A matching group includes
+   its children. For a matching entry, KaKa opens the groups leading to it. If a parent script is
+   off, KaKa shows a matching path under its name and leaves the switch alone. Press **Esc** to
+   clear the search and restore the previous expansion state. The search lasts only for this dialog.
+
    The header says which process Cheat Engine is attached to. If the companion stops sending updates,
    KaKa pauses the controls until fresh data arrives. Actions you try while disconnected are not queued.
    If a switch fails (for example after a game update), KaKa shows Cheat Engine's reason and the

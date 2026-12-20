@@ -133,6 +133,11 @@ tableParseFailed = 无法读取该表：{ $error }
 tableCompanion = KaKa 作弊面板
 tableCompanionHelp = 让 Cheat Engine 自动附加到游戏，并可在 KaKa 中开关表中的作弊项。每次启动时 Cheat Engine 会询问是否运行 KaKa 的伴随脚本。
 cheats = 作弊
+searchCheats = 搜索作弊项
+noMatchingCheats = 未找到匹配的作弊项
+emptyCheats = 此表没有条目
+inactiveCheatPath = 脚本未启用。匹配项：{ $path }
+invalidCheatTree = 此表包含无效分组或重复条目。
 cheatsWaiting = 正在等待 Cheat Engine。当它询问是否运行 Lua 脚本时，请允许以“KAKA =”开头的那个：那是 KaKa 的伴随脚本。
 cheatsHistoryInvalid = 命令文件不完整或无效。请停止 Cheat Engine，然后从 KaKa 重新启动此表。
 cheatsDisconnected = 与 Cheat Engine 的连接已断开。重新连接前，控件将保持禁用状态。

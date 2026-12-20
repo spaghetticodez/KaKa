@@ -77,7 +77,16 @@ mod tests {
             assert!(en.contains(key), "missing {key}");
         }
         assert!(en.contains("cheatsHistoryInvalid"));
-        assert_eq!(en.len(), 93);
+        for key in [
+            "searchCheats",
+            "noMatchingCheats",
+            "emptyCheats",
+            "inactiveCheatPath",
+            "invalidCheatTree",
+        ] {
+            assert!(en.contains(key), "missing {key}");
+        }
+        assert_eq!(en.len(), 98);
         for locale in ["de", "zh"] {
             assert_eq!(keys(locale), en, "{locale}");
         }

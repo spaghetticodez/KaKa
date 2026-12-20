@@ -144,6 +144,9 @@ are imported once. LaLa online-catalogue entries are skipped. The LaLa files are
   `AppData/Local/FLiNGTrainer/` and empties `AppData/Local/Temp/` in the prefix the trainer last ran in,
   after showing the exact paths, and refuses while anything still runs in that prefix.
   Do not delete Proton's `pfx.lock` for this; it is a lock, not a stale marker.
+- **"Library Injection failed or invalid module" when a Cheat Engine table first activates Mono** —
+  a Cheat Engine timing issue under Wine, not KaKa's: the first try fails, so close Cheat Engine's
+  Lua window and switch the entry on again. [Details](docs/cheat_engine.md#known-issues).
 
 ### Reporting a problem
 

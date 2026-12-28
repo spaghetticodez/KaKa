@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/kaka-core", "crates/kaka"]
+exclude = ["vendor/i18n-config"]
 
 [workspace.package]
 version = "2.8.1"
@@ -22,6 +23,10 @@ i18n-embed = { version = "0.16.0", features = ["fluent-system"] }
 i18n-embed-fl = "0.10.1"
 rust-embed = "8.13.0"
 roxmltree = "0.21.2"
+
+# Published i18n-config 0.4.8 pulls unmaintained basic-toml. See vendor/i18n-config/PATCH.md.
+[patch.crates-io]
+i18n-config = { path = "vendor/i18n-config" }
 
 [profile.release]
 lto = "thin"

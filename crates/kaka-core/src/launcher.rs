@@ -19,8 +19,8 @@ use crate::ce_companion::{attach_candidates, companion_dir, write_companion};
 use crate::model::TrainerEntry;
 use crate::proton::{
     ProcessInfo, TRAINER_ID_ENV, TRAINER_MARKER_ENV, detect_running_games, dirname,
-    find_steam_root, is_trainer_process, match_game, proton_dir_from_config_info, scan_processes,
-    trainer_verb, wine_path,
+    find_steam_root, is_trainer_process, match_game, parse_cmdline, parse_environ,
+    proton_dir_from_config_info, scan_processes, trainer_verb, wine_path,
 };
 use crate::storage::{home_dir, xdg_dir};
 
@@ -518,11 +518,13 @@ impl Launcher {
     }
 
     /// Sends SIGTERM to the processes of `entry`'s trainer; returns how many.
+    /// Each PID is re-checked against live `/proc` first: a trainer that
+    /// already exited may have had its PID reused.
     pub fn stop(&self, entry: &TrainerEntry, processes: &[ProcessInfo]) -> usize {
         processes
             .iter()
             .filter(|p| is_trainer_process(p, &entry.id, &entry.trainer_path))
-            .filter(|p| terminate(p.pid))
+            .filter(|p| terminate_trainer(p.pid, &entry.id, &entry.trainer_path))
             .count()
     }
 
@@ -541,7 +543,7 @@ impl Launcher {
             if let Some(path) = started.get(id)
                 && is_trainer_process(&proc, id, path)
             {
-                terminate(proc.pid);
+                terminate_trainer(proc.pid, id, path);
             }
         }
     }
@@ -549,6 +551,31 @@ impl Launcher {
 
 fn terminate(pid: i32) -> bool {
     Pid::from_raw(pid).is_some_and(|pid| kill_process(pid, Signal::TERM).is_ok())
+}
+
+/// Re-reads `/proc/<pid>` and confirms it is still trainer `id`'s process.
+fn still_trainer(pid: i32, id: &str, trainer_path: &str) -> bool {
+    let root = Path::new("/proc").join(pid.to_string());
+    let (Ok(env), Ok(cmdline)) = (
+        fs::read(root.join("environ")),
+        fs::read(root.join("cmdline")),
+    ) else {
+        return false;
+    };
+    is_trainer_process(
+        &ProcessInfo {
+            pid,
+            env: parse_environ(&env),
+            cmdline: parse_cmdline(&cmdline),
+        },
+        id,
+        trainer_path,
+    )
+}
+
+/// Signals `pid` only if a fresh `/proc` read still identifies it as the trainer.
+fn terminate_trainer(pid: i32, id: &str, trainer_path: &str) -> bool {
+    still_trainer(pid, id, trainer_path) && terminate(pid)
 }
 
 /// The last lines of the trainer's own output (KaKa's `# ` lines excluded).
@@ -692,6 +719,30 @@ mod tests {
             tmp.path().join("notes.txt").exists(),
             "only .log files are rotated"
         );
+    }
+
+    #[test]
+    fn stop_rechecks_the_live_process_before_signalling() {
+        let mut child = Command::new("bash")
+            .arg("-c")
+            .arg("exec -a Trainer.exe sleep 30")
+            .env(TRAINER_MARKER_ENV, "1")
+            .env(TRAINER_ID_ENV, "abc")
+            .spawn()
+            .unwrap();
+        let pid = child.id() as i32;
+        for _ in 0..100 {
+            if still_trainer(pid, "abc", "/t/Trainer.exe") {
+                break;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        assert!(still_trainer(pid, "abc", "/t/Trainer.exe"));
+        assert!(!still_trainer(pid, "other", "/t/Trainer.exe"));
+        assert!(!still_trainer(pid, "abc", "/t/Other.exe"));
+        assert!(!still_trainer(i32::MAX - 1, "abc", "/t/Trainer.exe"));
+        assert!(terminate_trainer(pid, "abc", "/t/Trainer.exe"));
+        assert_eq!(child.wait().unwrap().signal(), Some(15), "SIGTERM");
     }
 
     #[test]

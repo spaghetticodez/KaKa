@@ -147,9 +147,10 @@ impl CheatTable {
 /// only program a table can be given to. "Cheat Engine.exe" does not count: it is only a
 /// launcher that exits at once, so KaKa could not track or stop it.
 pub fn is_cheat_engine(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.to_ascii_lowercase().starts_with("cheatengine"))
+    path.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+        let lower = n.to_ascii_lowercase();
+        lower.starts_with("cheatengine") && lower.ends_with(".exe")
+    })
 }
 
 /// Reads and parses a table file (lossy UTF-8; old tables may be ANSI).
@@ -302,6 +303,9 @@ mod tests {
         }
         for no in [
             "/ce/Cheat Engine.exe",
+            "/ce/cheatengine_notes.txt",
+            "/ce/cheatengine-x86_64.exe.bak",
+            "/ce/cheatengine",
             "/t/FLiNG.exe",
             "/cheatengine/x.exe",
             "",

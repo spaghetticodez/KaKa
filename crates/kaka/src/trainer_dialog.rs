@@ -135,12 +135,16 @@ pub fn validate(
 /// table entry), else the one of the most recently used entry with a table (the library
 /// lists the most recently launched first). Only files that still exist.
 pub fn cheat_engine_hint(known: &str, entries: &[TrainerEntry]) -> Option<String> {
-    if !known.is_empty() && Path::new(known).is_file() {
+    if !known.is_empty() && is_cheat_engine(Path::new(known)) && Path::new(known).is_file() {
         return Some(known.to_owned());
     }
     entries
         .iter()
-        .find(|e| !e.table_path.is_empty() && Path::new(&e.trainer_path).is_file())
+        .find(|e| {
+            !e.table_path.is_empty()
+                && is_cheat_engine(Path::new(&e.trainer_path))
+                && Path::new(&e.trainer_path).is_file()
+        })
         .map(|e| e.trainer_path.clone())
 }
 
@@ -661,6 +665,16 @@ mod tests {
             "plain trainers and missing files are skipped"
         );
         assert_eq!(cheat_engine_hint("", &[plain.clone(), gone.clone()]), None);
+        // A table entry whose trainer is not Cheat Engine is not a hint.
+        let fling = dir.join("FLiNG.exe");
+        std::fs::write(&fling, "MZ").unwrap();
+        let mut other = TrainerEntry::new("d", "D", fling.to_str().unwrap());
+        other.table_path = "/t/d.CT".into();
+        assert_eq!(
+            cheat_engine_hint("", &[plain.clone(), gone.clone(), other, table.clone()]),
+            Some(ce.to_owned()),
+            "non-Cheat Engine trainers are skipped"
+        );
 
         let known = dir.join("cheatengine-i386.exe");
         std::fs::write(&known, "MZ").unwrap();

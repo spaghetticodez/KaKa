@@ -295,17 +295,24 @@ impl Library {
         self.notifier.notify();
     }
 
-    /// Applies `change` to the list, notifies and saves.
+    /// Applies `change` to the list and saves it. On a save failure the
+    /// in-memory list is rolled back, so the UI never shows state the file
+    /// does not have.
     fn edit(&self, change: impl FnOnce(&mut Vec<TrainerEntry>) -> bool) -> io::Result<()> {
-        let snapshot = {
+        let (previous, snapshot) = {
             let mut state = self.state();
+            let previous = state.trainers.clone();
             if !change(&mut state.trainers) {
                 return Ok(());
             }
-            state.trainers.clone()
+            (previous, state.trainers.clone())
         };
+        if let Err(e) = self.store.write_library(&snapshot) {
+            self.state().trainers = previous;
+            return Err(e);
+        }
         self.notifier.notify();
-        self.store.write_library(&snapshot)
+        Ok(())
     }
 
     pub fn add(&self, entry: TrainerEntry) -> io::Result<()> {
@@ -333,15 +340,19 @@ impl Library {
         if entry.table_path.is_empty() || !is_cheat_engine(Path::new(&entry.trainer_path)) {
             return;
         }
-        {
+        let changed = {
             let mut state = self.state();
             let known = &state.cheat_engine;
             if *known == entry.trainer_path || (!known.is_empty() && Path::new(known).is_file()) {
                 return;
             }
-            state.cheat_engine = entry.trainer_path.clone();
-        }
-        if let Err(e) = self.save_config() {
+            let previous = std::mem::replace(&mut state.cheat_engine, entry.trainer_path.clone());
+            Some(previous)
+        };
+        if let Some(previous) = changed
+            && let Err(e) = self.save_config()
+        {
+            self.state().cheat_engine = previous;
             eprintln!("Could not save the settings: {e}");
         }
     }
@@ -355,28 +366,41 @@ impl Library {
     }
 
     pub fn set_language(&self, language: &str) -> io::Result<()> {
-        {
+        let previous = {
             let mut state = self.state();
             if !LANGUAGE_OPTIONS.contains(&language) || state.language == language {
                 return Ok(());
             }
-            state.language = language.to_owned();
+            std::mem::replace(&mut state.language, language.to_owned())
+        };
+        if let Err(e) = self.save_config() {
+            self.state().language = previous;
+            return Err(e);
         }
         self.notifier.notify();
-        self.save_config()
+        Ok(())
     }
 
     pub fn set_steam_path(&self, path: &str) -> io::Result<()> {
+        let previous = self.backend.steam_path();
         self.backend.set_steam_path(path);
+        if let Err(e) = self.save_config() {
+            self.backend.set_steam_path(&previous);
+            return Err(e);
+        }
         self.notifier.notify();
-        self.save_config()
+        Ok(())
     }
 
     /// Empty forgets it. The UI checks that `path` is Cheat Engine ([`is_cheat_engine`]).
     pub fn set_cheat_engine_path(&self, path: &str) -> io::Result<()> {
-        self.state().cheat_engine = path.to_owned();
+        let previous = std::mem::replace(&mut self.state().cheat_engine, path.to_owned());
+        if let Err(e) = self.save_config() {
+            self.state().cheat_engine = previous;
+            return Err(e);
+        }
         self.notifier.notify();
-        self.save_config()
+        Ok(())
     }
 
     /// Read-only preflight on a worker thread. Unlike rescan(), this snapshot
@@ -844,6 +868,41 @@ mod tests {
                     .contains("new")
             );
         }
+    }
+
+    #[test]
+    fn failed_saves_roll_back_in_memory_state() {
+        use crate::storage::{CONFIG_FILE_NAME, LIBRARY_FILE_NAME};
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("data");
+        let legacy = tmp.path().join("legacy");
+        fs::create_dir(&data).unwrap();
+        fs::create_dir(&legacy).unwrap();
+        for name in [LIBRARY_FILE_NAME, CONFIG_FILE_NAME] {
+            // A dangling symlink is an existing entry, not a missing file.
+            symlink("offline", data.join(name)).unwrap();
+        }
+        let library = Library::new(
+            Arc::new(LocalStorage::new(&data, legacy)),
+            Arc::new(FakeBackend::default()),
+            Arc::new(CountingScan::default()),
+        );
+        library.load();
+
+        assert!(library.add(trainer("new")).is_err());
+        assert!(library.trainers().is_empty(), "failed add is rolled back");
+        assert!(library.set_language("German").is_err());
+        assert_eq!(library.language(), "English");
+        assert!(library.set_steam_path("/new").is_err());
+        assert_eq!(library.steam_path(), "");
+        assert!(
+            library
+                .set_cheat_engine_path("/ce/cheatengine-x86_64.exe")
+                .is_err()
+        );
+        assert_eq!(library.cheat_engine_path(), "");
     }
 
     #[test]

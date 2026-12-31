@@ -8,7 +8,7 @@ mod search;
 use favourites::Stars;
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -25,16 +25,36 @@ const REFRESH: Duration = Duration::from_millis(500);
 
 /// The widgets of one record that follow the state.
 enum Live {
-    Switch(adw::SwitchRow),
+    /// Plain script cheat: an action row with a switch suffix.
+    Switch {
+        row: adw::ActionRow,
+        toggle: gtk::Switch,
+    },
+    /// Group, or a script with children (its enable switch is the cheat).
     Expander(adw::ExpanderRow),
+    /// Value record with children: expandable, with a freeze suffix.
+    BranchValue {
+        row: adw::ExpanderRow,
+        freeze: gtk::Switch,
+    },
+    /// Dropdown value with children: expandable, with a dropdown and freeze.
+    BranchChoice {
+        row: adw::ExpanderRow,
+        freeze: gtk::Switch,
+        dropdown: gtk::DropDown,
+        options: Vec<(String, String)>,
+        display: RefCell<Vec<(String, String)>>,
+    },
     Value {
         row: adw::ActionRow,
         freeze: gtk::Switch,
     },
     Choice {
-        row: adw::ComboRow,
+        row: adw::ActionRow,
         freeze: gtk::Switch,
-        values: Vec<String>,
+        dropdown: gtk::DropDown,
+        options: Vec<(String, String)>,
+        display: RefCell<Vec<(String, String)>>,
     },
 }
 
@@ -64,6 +84,9 @@ struct Panel {
     connected_once: Cell<bool>,
     /// Commands sent but not yet acknowledged: their rows keep the user's choice.
     pending: RefCell<Pending>,
+    /// Ids between `send` and its background completion: same as pending,
+    /// but marked synchronously so the next poll cannot revert the row first.
+    inflight: RefCell<HashSet<u32>>,
     /// Command sequence -> description, to name failed commands.
     sent: RefCell<HashMap<u64, String>>,
     errors_seen: Cell<u64>,
@@ -175,6 +198,7 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
         open: Cell::new(true),
         connected_once: Cell::new(false),
         pending: RefCell::default(),
+        inflight: RefCell::default(),
         sent: RefCell::default(),
         errors_seen: Cell::new(0),
         last_ack: Cell::new(0),
@@ -261,7 +285,71 @@ pub fn open(ui: &Rc<Ui>, entry: TrainerEntry) {
     dialog.present(Some(&ui.window));
 }
 
+/// The dropdown's entries for `current`: the option list, or the current
+/// value prepended when it is not one of the options, so the row never
+/// claims a value it does not hold.
+fn choice_display(options: &[(String, String)], current: &str) -> Vec<(String, String)> {
+    if options.iter().any(|(v, _)| v == current) {
+        options.to_vec()
+    } else {
+        std::iter::once((current.to_owned(), current.to_owned()))
+            .chain(options.iter().cloned())
+            .collect()
+    }
+}
+
+fn choice_index(display: &[(String, String)], current: &str) -> usize {
+    display.iter().position(|(v, _)| v == current).unwrap_or(0)
+}
+
 impl Panel {
+    /// A freeze switch that sends on/off commands for `id`.
+    fn freeze_switch(self: &Rc<Self>, id: u32) -> gtk::Switch {
+        let freeze = gtk::Switch::builder()
+            .valign(gtk::Align::Center)
+            .tooltip_text(tr!("freeze"))
+            .build();
+        let panel = Rc::clone(self);
+        freeze.connect_active_notify(move |s| panel.switch(id, s.is_active()));
+        freeze
+    }
+
+    /// Makes `dropdown` show `current`, rebuilding its model only when the
+    /// displayed entries change. Called from `update`, so `updating` guards
+    /// the resulting `selected-notify` against echoing a command.
+    fn sync_dropdown(
+        dropdown: &gtk::DropDown,
+        display: &RefCell<Vec<(String, String)>>,
+        options: &[(String, String)],
+        current: &str,
+    ) {
+        let wanted = choice_display(options, current);
+        if *display.borrow() == wanted {
+            return;
+        }
+        *display.borrow_mut() = wanted.clone();
+        let labels: Vec<&str> = wanted.iter().map(|(_, l)| l.as_str()).collect();
+        dropdown.set_model(Some(&gtk::StringList::new(&labels)));
+        dropdown.set_selected(choice_index(&wanted, current) as u32);
+    }
+
+    /// Sends the value a dropdown row now shows.
+    fn choice_selected(self: &Rc<Self>, id: u32, dropdown: &gtk::DropDown) {
+        let value = self.live.borrow().get(&id).and_then(|live| {
+            let display = match live {
+                Live::Choice { display, .. } | Live::BranchChoice { display, .. } => display,
+                _ => return None,
+            };
+            display
+                .borrow()
+                .get(dropdown.selected() as usize)
+                .map(|(v, _)| v.clone())
+        });
+        if let Some(value) = value {
+            self.send(id, Command::Set(id, value));
+        }
+    }
+
     /// Reads the state file off the UI thread; at most one read at a time.
     fn refresh(self: &Rc<Self>) {
         if self.in_flight.replace(true) {
@@ -366,6 +454,11 @@ impl Panel {
             let Some(expander) = row.downcast_ref::<adw::ExpanderRow>() else {
                 continue;
             };
+            // Branch values keep their value in the subtitle (see `update`).
+            let value_branch = matches!(
+                self.live.borrow().get(&node.id),
+                Some(Live::BranchValue { .. }) | Some(Live::BranchChoice { .. })
+            );
             // Only expanded is presentation. Changing enable-expansion sends a command.
             let mut subtitle = String::new();
             if searching {
@@ -375,7 +468,7 @@ impl Panel {
                 if let Some(target) = hit {
                     if expander.enables_expansion() {
                         expander.set_expanded(true);
-                    } else if target != i {
+                    } else if target != i && !value_branch {
                         let path = tree.path(&self.shape.borrow(), i, target);
                         subtitle = tr!("inactiveCheatPath", path = path.as_str());
                     }
@@ -385,7 +478,9 @@ impl Panel {
             {
                 expander.set_expanded(expanded);
             }
-            expander.set_subtitle(&subtitle);
+            if !value_branch {
+                expander.set_subtitle(&subtitle);
+            }
         }
         self.updating.set(false);
         self.content.set_visible_child_name(if rows.is_empty() {
@@ -437,15 +532,16 @@ impl Panel {
         tree.0
             .iter()
             .map(|node| match live.get(&node.id) {
-                Some(Live::Switch(row)) => row.is_active(),
+                Some(Live::Switch { toggle, .. }) => toggle.is_active(),
                 Some(Live::Expander(row)) => {
                     // Only script groups carry a switch; a plain group reports
                     // enables_expansion() == true but is never "on".
                     row.shows_enable_switch() && row.enables_expansion()
                 }
-                Some(Live::Value { freeze, .. }) | Some(Live::Choice { freeze, .. }) => {
-                    freeze.is_active()
-                }
+                Some(Live::Value { freeze, .. })
+                | Some(Live::Choice { freeze, .. })
+                | Some(Live::BranchValue { freeze, .. })
+                | Some(Live::BranchChoice { freeze, .. }) => freeze.is_active(),
                 None => false,
             })
             .collect()
@@ -514,7 +610,18 @@ impl Panel {
 
     fn row(self: &Rc<Self>, record: &CeRecord, branch: bool) -> gtk::Widget {
         let id = record.id;
-        if record.kind == RecordKind::Group || branch {
+        if record.kind == RecordKind::Group {
+            let row = adw::ExpanderRow::builder()
+                .title(&record.description)
+                .use_markup(false)
+                .build();
+            self.live
+                .borrow_mut()
+                .insert(id, Live::Expander(row.clone()));
+            return row.upcast();
+        }
+        if branch {
+            // A record with children is expandable, but a value stays a value.
             let row = adw::ExpanderRow::builder()
                 .title(&record.description)
                 .use_markup(false)
@@ -535,50 +642,77 @@ impl Panel {
                 self.live
                     .borrow_mut()
                     .insert(id, Live::Expander(row.clone()));
+                return row.upcast();
             }
+            let freeze = self.freeze_switch(id);
+            if !record.options.is_empty() {
+                let labels: Vec<&str> = record.options.iter().map(|(_, l)| l.as_str()).collect();
+                let dropdown = gtk::DropDown::from_strings(&labels);
+                let panel = Rc::clone(self);
+                dropdown.connect_selected_notify(move |d| panel.choice_selected(id, d));
+                row.add_suffix(&dropdown);
+                row.add_suffix(&freeze);
+                self.live.borrow_mut().insert(
+                    id,
+                    Live::BranchChoice {
+                        row: row.clone(),
+                        freeze,
+                        dropdown,
+                        options: record.options.clone(),
+                        display: RefCell::new(record.options.clone()),
+                    },
+                );
+                return row.upcast();
+            }
+            row.add_suffix(&freeze);
+            self.live.borrow_mut().insert(
+                id,
+                Live::BranchValue {
+                    row: row.clone(),
+                    freeze,
+                },
+            );
             return row.upcast();
         }
         if record.kind == RecordKind::Script {
-            let row = adw::SwitchRow::builder()
+            let row = adw::ActionRow::builder()
                 .title(&record.description)
                 .use_markup(false)
                 .build();
+            let toggle = gtk::Switch::builder().valign(gtk::Align::Center).build();
+            toggle.update_property(&[gtk::accessible::Property::Label(&record.description)]);
             let panel = Rc::clone(self);
-            row.connect_active_notify(move |r| panel.switch(id, r.is_active()));
-            self.live.borrow_mut().insert(id, Live::Switch(row.clone()));
+            toggle.connect_active_notify(move |s| panel.switch(id, s.is_active()));
+            row.add_suffix(&toggle);
+            self.live.borrow_mut().insert(
+                id,
+                Live::Switch {
+                    row: row.clone(),
+                    toggle,
+                },
+            );
             return row.upcast();
         }
-        let freeze = gtk::Switch::builder()
-            .valign(gtk::Align::Center)
-            .tooltip_text(tr!("freeze"))
-            .build();
-        {
-            let panel = Rc::clone(self);
-            freeze.connect_active_notify(move |s| panel.switch(id, s.is_active()));
-        }
         if !record.options.is_empty() {
-            let labels: Vec<&str> = record.options.iter().map(|(_, l)| l.as_str()).collect();
-            let values: Vec<String> = record.options.iter().map(|(v, _)| v.clone()).collect();
-            let row = adw::ComboRow::builder()
+            let row = adw::ActionRow::builder()
                 .title(&record.description)
                 .use_markup(false)
-                .model(&gtk::StringList::new(&labels))
                 .build();
+            let labels: Vec<&str> = record.options.iter().map(|(_, l)| l.as_str()).collect();
+            let dropdown = gtk::DropDown::from_strings(&labels);
+            let panel = Rc::clone(self);
+            dropdown.connect_selected_notify(move |d| panel.choice_selected(id, d));
+            let freeze = self.freeze_switch(id);
+            row.add_suffix(&dropdown);
             row.add_suffix(&freeze);
-            {
-                let (panel, values) = (Rc::clone(self), values.clone());
-                row.connect_selected_notify(move |r| {
-                    if let Some(value) = values.get(r.selected() as usize) {
-                        panel.send(id, Command::Set(id, value.clone()));
-                    }
-                });
-            }
             self.live.borrow_mut().insert(
                 id,
                 Live::Choice {
                     row: row.clone(),
                     freeze,
-                    values,
+                    dropdown,
+                    options: record.options.clone(),
+                    display: RefCell::new(record.options.clone()),
                 },
             );
             return row.upcast();
@@ -617,6 +751,7 @@ impl Panel {
         apply.connect_clicked(move |_| submit());
         row.add_suffix(&input);
         row.add_suffix(&apply);
+        let freeze = self.freeze_switch(id);
         row.add_suffix(&freeze);
         self.live.borrow_mut().insert(
             id,
@@ -635,13 +770,29 @@ impl Panel {
         self.updating.set(true);
         let live = self.live.borrow();
         let pending = self.pending.borrow();
+        let inflight = self.inflight.borrow();
         for record in &state.records {
-            let waits = pending.waits(record.id);
+            let waits = pending.waits(record.id) || inflight.contains(&record.id);
             match live.get(&record.id) {
-                Some(Live::Switch(row)) if !waits => row.set_active(record.active),
-                Some(Live::Expander(row)) if !waits && row.enables_expansion() != record.active => {
+                Some(Live::Switch { toggle, .. })
+                    if !waits && toggle.is_active() != record.active =>
+                {
+                    toggle.set_active(record.active);
+                }
+                // Only script groups have an enable switch to follow.
+                Some(Live::Expander(row))
+                    if row.shows_enable_switch()
+                        && !waits
+                        && row.enables_expansion() != record.active =>
+                {
                     row.set_enable_expansion(record.active);
                     changed = true;
+                }
+                Some(Live::BranchValue { row, freeze }) => {
+                    row.set_subtitle(&record.value);
+                    if !waits {
+                        freeze.set_active(record.active);
+                    }
                 }
                 Some(Live::Value { row, freeze }) => {
                     row.set_subtitle(&record.value);
@@ -650,13 +801,20 @@ impl Panel {
                     }
                 }
                 Some(Live::Choice {
-                    row,
                     freeze,
-                    values,
+                    dropdown,
+                    options,
+                    display,
+                    ..
+                })
+                | Some(Live::BranchChoice {
+                    freeze,
+                    dropdown,
+                    options,
+                    display,
+                    ..
                 }) if !waits => {
-                    if let Some(i) = values.iter().position(|v| *v == record.value) {
-                        row.set_selected(i as u32);
-                    }
+                    Self::sync_dropdown(dropdown, display, options, &record.value);
                     freeze.set_active(record.active);
                 }
                 _ => {}
@@ -683,31 +841,37 @@ impl Panel {
         }
         let (entry, panel) = (self.entry.clone(), Rc::clone(self));
         let name = self.description(id);
+        self.inflight.borrow_mut().insert(id);
         self.ui.background(
             move |l| l.send_cheat(&entry, &command),
-            move |ui, result| match result {
-                Ok(seq) => {
-                    panel.history_warning.set_visible(false);
-                    panel.pending.borrow_mut().sent(id, seq, Instant::now());
-                    panel.sent.borrow_mut().insert(seq, name);
+            move |ui, result| {
+                panel.inflight.borrow_mut().remove(&id);
+                match result {
+                    Ok(seq) => {
+                        panel.history_warning.set_visible(false);
+                        panel.pending.borrow_mut().sent(id, seq, Instant::now());
+                        panel.sent.borrow_mut().insert(seq, name);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotConnected => {
+                        ui.toast(&tr!("cheatsDisconnected"), 4);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
+                        panel.history_warning.set_visible(true);
+                    }
+                    Err(e) => ui.toast(&e.to_string(), 4),
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::NotConnected => {
-                    ui.toast(&tr!("cheatsDisconnected"), 4);
-                }
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidData => {
-                    panel.history_warning.set_visible(true);
-                }
-                Err(e) => ui.toast(&e.to_string(), 4),
             },
         );
     }
 
     fn description(&self, id: u32) -> String {
         match self.live.borrow().get(&id) {
-            Some(Live::Switch(r)) => r.title().to_string(),
+            Some(Live::Switch { row, .. }) => row.title().to_string(),
             Some(Live::Expander(r)) => r.title().to_string(),
             Some(Live::Value { row, .. }) => row.title().to_string(),
             Some(Live::Choice { row, .. }) => row.title().to_string(),
+            Some(Live::BranchValue { row, .. }) => row.title().to_string(),
+            Some(Live::BranchChoice { row, .. }) => row.title().to_string(),
             None => id.to_string(),
         }
     }
@@ -726,5 +890,40 @@ impl Panel {
         if let Some((max, _)) = state.errors.iter().max_by_key(|(seq, _)| *seq) {
             self.errors_seen.set(seen.max(*max));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn options() -> Vec<(String, String)> {
+        vec![("0".into(), "None".into()), ("9999".into(), "Rich".into())]
+    }
+
+    #[test]
+    fn dropdown_shows_the_option_list_when_the_value_is_listed() {
+        let display = choice_display(&options(), "9999");
+        assert_eq!(display, options());
+        assert_eq!(choice_index(&display, "9999"), 1);
+    }
+
+    #[test]
+    fn dropdown_prepends_an_unlisted_current_value_instead_of_claiming_the_first_option() {
+        let display = choice_display(&options(), "250");
+        assert_eq!(
+            display,
+            vec![
+                ("250".into(), "250".into()),
+                ("0".into(), "None".into()),
+                ("9999".into(), "Rich".into()),
+            ]
+        );
+        assert_eq!(choice_index(&display, "250"), 0);
+    }
+
+    #[test]
+    fn dropdown_index_falls_back_to_zero_for_a_missing_value() {
+        assert_eq!(choice_index(&options(), "42"), 0);
     }
 }

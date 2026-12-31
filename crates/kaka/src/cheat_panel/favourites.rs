@@ -164,6 +164,9 @@ impl Panel {
                 button.set_tooltip_text(Some(&tr!("ambiguousFavourite")));
             }
             let rows = self.rows.borrow();
+            // ExpanderRow and ActionRow both support prefixes — every row is
+            // now one of those (SwitchRow/ComboRow, which had no prefix API,
+            // were replaced).
             if let Some(row) = rows[i].downcast_ref::<adw::ExpanderRow>() {
                 row.add_prefix(&button);
             } else if let Some(row) = rows[i].downcast_ref::<adw::ActionRow>() {

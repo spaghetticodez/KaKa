@@ -488,11 +488,10 @@ impl Launcher {
             let _ = fs::remove_file(old); // best effort only
         }
         let (stamp, _) = utc_stamp(SystemTime::now());
-        let path = self
+        let base = self
             .log_dir
             .join(format!("{stamp}-{}.log", safe_log_name(name)));
-        let file = OpenOptions::new().create(true).append(true).open(&path)?;
-        Ok((path, file))
+        create_log_file(&base)
     }
 
     /// Ids of `entries` with a live trainer process (see [`is_trainer_process`]).
@@ -547,6 +546,34 @@ impl Launcher {
             }
         }
     }
+}
+
+/// Creates a new log file without following a pre-planted symlink or
+/// clobbering an existing one (the second-resolution stamp can repeat).
+/// Falls back to `{stem}-1.log`, `{stem}-2.log`, ... on collision.
+fn create_log_file(base: &Path) -> io::Result<(PathBuf, File)> {
+    let Some(parent) = base.parent() else {
+        return Err(io::Error::other("log path has no parent"));
+    };
+    let Some(file_name) = base.file_name().and_then(std::ffi::OsStr::to_str) else {
+        return Err(io::Error::other("log path has no file name"));
+    };
+    let (stem, ext) = file_name.rsplit_once('.').unwrap_or((file_name, ""));
+    for attempt in 0..100u32 {
+        let path = parent.join(if attempt == 0 {
+            file_name.to_owned()
+        } else if ext.is_empty() {
+            format!("{stem}-{attempt}")
+        } else {
+            format!("{stem}-{attempt}.{ext}")
+        });
+        match OpenOptions::new().write(true).create_new(true).open(&path) {
+            Ok(file) => return Ok((path, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::other("could not create a unique log file"))
 }
 
 fn terminate(pid: i32) -> bool {
@@ -719,6 +746,31 @@ mod tests {
             tmp.path().join("notes.txt").exists(),
             "only .log files are rotated"
         );
+    }
+
+    #[test]
+    fn log_creation_never_follows_a_link_or_clobbers_an_existing_log() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let target = tmp.path().join("target");
+        fs::write(&target, "keep").unwrap();
+        let base = tmp.path().join("2024-01-01T00-00-00-Game.log");
+        symlink(&target, &base).unwrap();
+        let (path, _) = create_log_file(&base).unwrap();
+        assert_eq!(path, tmp.path().join("2024-01-01T00-00-00-Game-1.log"));
+        assert_eq!(fs::read(&target).unwrap(), b"keep");
+        assert!(
+            fs::symlink_metadata(&base)
+                .unwrap()
+                .file_type()
+                .is_symlink()
+        );
+
+        let existing = tmp.path().join("2024-01-01T00-00-01-Game.log");
+        fs::write(&existing, "old log").unwrap();
+        let (path, _) = create_log_file(&existing).unwrap();
+        assert_eq!(path, tmp.path().join("2024-01-01T00-00-01-Game-1.log"));
+        assert_eq!(fs::read(&existing).unwrap(), b"old log");
     }
 
     #[test]

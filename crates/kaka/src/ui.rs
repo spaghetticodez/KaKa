@@ -615,8 +615,14 @@ impl Ui {
     fn add_trainer(self: &Rc<Self>) {
         let ui = Rc::clone(self);
         trainer_dialog::open(self, None, move |entry| match ui.library.add(entry) {
-            Ok(()) => ui.toast(&tr!("trainerAdded"), 2),
-            Err(e) => ui.toast(&e.to_string(), 4),
+            Ok(()) => {
+                ui.toast(&tr!("trainerAdded"), 2);
+                true
+            }
+            Err(e) => {
+                ui.toast(&e.to_string(), 4);
+                false
+            }
         });
     }
 
@@ -624,8 +630,14 @@ impl Ui {
         let ui = Rc::clone(self);
         trainer_dialog::open(self, Some(entry), move |updated| {
             match ui.library.update(updated) {
-                Ok(()) => ui.toast(&tr!("trainerUpdated"), 2),
-                Err(e) => ui.toast(&e.to_string(), 4),
+                Ok(()) => {
+                    ui.toast(&tr!("trainerUpdated"), 2);
+                    true
+                }
+                Err(e) => {
+                    ui.toast(&e.to_string(), 4);
+                    false
+                }
             }
         });
     }

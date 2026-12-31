@@ -172,7 +172,13 @@ pub fn table_summary(table: &Result<CheatTable, TableError>) -> (String, bool) {
     }
 }
 
-pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(TrainerEntry) + 'static) {
+/// `on_save` returns whether the entry was saved; the dialog stays open on
+/// failure so the entered values are not lost.
+pub fn open(
+    ui: &Rc<Ui>,
+    initial: Option<TrainerEntry>,
+    on_save: impl Fn(TrainerEntry) -> bool + 'static,
+) {
     let ce_hint = cheat_engine_hint(&ui.library.cheat_engine_path(), &ui.library.trainers());
     let paths = Rc::new(RefCell::new(Paths {
         trainer: initial
@@ -544,8 +550,9 @@ pub fn open(ui: &Rc<Ui>, initial: Option<TrainerEntry>, on_save: impl Fn(Trainer
             ) {
                 Ok(mut entry) => {
                     entry.table_direct = !entry.table_path.is_empty() && !companion.is_active();
-                    on_save(entry);
-                    dialog2.close();
+                    if on_save(entry) {
+                        dialog2.close();
+                    }
                 }
                 Err((field, message)) => {
                     show_error(Some(message));

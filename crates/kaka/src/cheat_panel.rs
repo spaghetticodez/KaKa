@@ -438,7 +438,11 @@ impl Panel {
             .iter()
             .map(|node| match live.get(&node.id) {
                 Some(Live::Switch(row)) => row.is_active(),
-                Some(Live::Expander(row)) => row.enables_expansion(),
+                Some(Live::Expander(row)) => {
+                    // Only script groups carry a switch; a plain group reports
+                    // enables_expansion() == true but is never "on".
+                    row.shows_enable_switch() && row.enables_expansion()
+                }
                 Some(Live::Value { freeze, .. }) | Some(Live::Choice { freeze, .. }) => {
                     freeze.is_active()
                 }
